@@ -20,7 +20,7 @@
   },
   "devDependencies": {
     "ajv": "^8.20.0",
-    "fake-indexeddb": "^6.2.8",
+    "fake-indexeddb": "^6.2.9",
     "jsdom": "^31.0.1",
     "typescript": "^7.0.2"
   },
