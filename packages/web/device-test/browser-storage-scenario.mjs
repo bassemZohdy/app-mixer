@@ -3,8 +3,8 @@
 // WebCrypto, seeds the encrypted cache and queue, and must still have both after the browser is killed. After the
 // platform clears the browser's data the app must report that its state is gone, and it must recover when
 // provisioned again. Offline provisioning needs WebCrypto Ed25519; with allowUnsupported a browser without it passes
-// by reporting that clearly. A platform whose open command can give up while the browser is still starting recognizes
-// that failure with openTimedOut; each visit then starts by opening a blank page until the browser asks for it.
+// by reporting that clearly. A platform whose open command can give up recognizes that failure with openTimedOut; each
+// visit then starts by opening a blank page until the browser asks for it, and restarts the device if it must.
 import assert from 'node:assert/strict';
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -14,13 +14,14 @@ const until = async (condition, ms) => {
   return condition();
 };
 
-/** @param {{fixture:any,url:string,open:(url:string)=>Promise<unknown>,openTimedOut?:(error:any)=>boolean,openLimitMs?:number,kill:()=>Promise<unknown>,clearData:()=>Promise<void>,diagnostics?:()=>Promise<string>,name:string,allowUnsupported?:boolean,settleMs?:number,reportLimitMs?:number}} platform */
+/** @param {{fixture:any,url:string,open:(url:string)=>Promise<unknown>,openTimedOut?:(error:any)=>boolean,restart?:()=>Promise<unknown>,openLimitMs?:number,kill:()=>Promise<unknown>,clearData:()=>Promise<void>,diagnostics?:()=>Promise<string>,name:string,allowUnsupported?:boolean,settleMs?:number,reportLimitMs?:number}} platform */
 export async function runBrowserStorageScenario({
   fixture,
   url,
   open,
   openTimedOut,
-  openLimitMs = 300000,
+  restart,
+  openLimitMs = 600000,
   kill,
   clearData,
   diagnostics,
@@ -43,7 +44,7 @@ export async function runBrowserStorageScenario({
   const startBrowser = async label => {
     const started = Date.now(),
       { blanks } = fixture;
-    for (let attempt = 1; ; attempt++) {
+    for (let attempt = 1, timeouts = 0; ; attempt++) {
       const timedOut = await gaveUp(new URL('/blank.html', url).href),
         answered = await until(() => fixture.blanks > blanks, settleMs),
         seconds = Math.round((Date.now() - started) / 1000);
@@ -55,6 +56,13 @@ export async function runBrowserStorageScenario({
         return;
       }
       if (Date.now() - started >= openLimitMs) throw Error(`${label}: ${name} did not open a page within ${seconds} s`);
+      // A device that answers slowly is worth waiting for. One on which the command gives up keeps doing so until it is restarted; its storage survives that.
+      timeouts = timedOut ? timeouts + 1 : 0;
+      if (timeouts === 2 && restart) {
+        console.log(`${label}: restarting the device`);
+        await restart();
+        timeouts = 0;
+      }
     }
   };
   const visit = async label => {

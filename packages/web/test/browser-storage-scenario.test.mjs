@@ -1,5 +1,5 @@
 // The phone storage scenario (device-test/browser-storage-scenario.mjs) runs on real platforms in CI. Here a stand-in for the browser checks how it opens
-// pages when the platform's open command gives up, which `xcrun simctl openurl` does on a busy machine while Safari is still starting.
+// pages when the platform's open command gives up, as `xcrun simctl openurl` does every time after some boots, until the simulator is restarted.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runBrowserStorageScenario } from '../device-test/browser-storage-scenario.mjs';
@@ -47,6 +47,19 @@ test('FIX-057 the phone storage scenario opens a blank page until the browser as
     await load();
   };
   assert.deepEqual(await scenario(opening), { result: 'passed', opened: 'blank blank blank page blank blank page blank page blank page' });
+});
+
+test('FIX-057 a device on which the open command gives up twice in a row is restarted', async () => {
+  let restarts = 0;
+  const opening = async (_attempt, load) => {
+    if (restarts < 2) throw Error('timed out');
+    await load();
+  };
+  const restart = async () => {
+    restarts++;
+  };
+  assert.deepEqual(await scenario(opening, { restart, openLimitMs: 5000 }), { result: 'passed', opened: 'blank blank blank blank blank page blank page blank page blank page' });
+  assert.equal(restarts, 2);
 });
 
 test('FIX-057 a page that the browser opens after the open command gave up is not opened again', async () => {
