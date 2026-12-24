@@ -39,6 +39,8 @@ try {
     name: 'Safari on iOS',
     allowUnsupported: process.env.ALLOW_UNSUPPORTED === '1',
     open: url => simctl('openurl', device.udid, url),
+    // On a busy machine simctl gives up after a minute while Safari is still starting (NSPOSIXErrorDomain 60).
+    openTimedOut: error => /NSPOSIXErrorDomain, code=60\b/.test(String(error?.stderr)),
     kill: () => simctl('terminate', device.udid, safari).catch(() => {}),
     clearData: async () => {
       await simctl('shutdown', device.udid).catch(() => {});

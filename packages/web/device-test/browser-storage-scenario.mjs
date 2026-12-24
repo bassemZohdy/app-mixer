@@ -3,16 +3,32 @@
 // WebCrypto, seeds the encrypted cache and queue, and must still have both after the browser is killed. After the
 // platform clears the browser's data the app must report that its state is gone, and it must recover when
 // provisioned again. Offline provisioning needs WebCrypto Ed25519; with allowUnsupported a browser without it passes
-// by reporting that clearly.
+// by reporting that clearly. A platform whose open command can give up while the browser is still starting recognizes
+// that failure with openTimedOut; the page is then opened again, at most twice, unless the browser has requested it.
 import assert from 'node:assert/strict';
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-/** @param {{fixture:any,url:string,open:(url:string)=>Promise<void>,kill:()=>Promise<void>,clearData:()=>Promise<void>,diagnostics?:()=>Promise<string>,name:string,allowUnsupported?:boolean,settleMs?:number}} platform */
-export async function runBrowserStorageScenario({ fixture, url, open, kill, clearData, diagnostics, name, allowUnsupported = false, settleMs = 10000 }) {
+/** @param {{fixture:any,url:string,open:(url:string)=>Promise<unknown>,openTimedOut?:(error:any)=>boolean,kill:()=>Promise<unknown>,clearData:()=>Promise<void>,diagnostics?:()=>Promise<string>,name:string,allowUnsupported?:boolean,settleMs?:number}} platform */
+export async function runBrowserStorageScenario({ fixture, url, open, openTimedOut = () => false, kill, clearData, diagnostics, name, allowUnsupported = false, settleMs = 10000 }) {
+  const openPage = async label => {
+    const starts = fixture.starts;
+    for (let attempt = 1; ; attempt++)
+      try {
+        return await open(url);
+      } catch (error) {
+        if (!openTimedOut(error)) throw error;
+        // The browser may still be starting and open the page by itself.
+        for (const until = Date.now() + settleMs; fixture.starts === starts && Date.now() < until;) await pause(100);
+        const opened = fixture.starts > starts;
+        console.log(`${label}: opening the page timed out (attempt ${attempt} of 3); the page ${opened ? 'was requested anyway' : 'was not requested'}`);
+        if (opened) return;
+        if (attempt === 3) throw error;
+      }
+  };
   const visit = async (label, seconds = 120) => {
     fixture.report = undefined;
-    await open(url);
+    await openPage(label);
     const deadline = Date.now() + seconds * 1000;
     while (fixture.report === undefined && Date.now() < deadline) await pause(500);
     if (fixture.report === undefined) throw Error(`${label}: ${name} did not report within ${seconds} s\n${(await diagnostics?.().catch(() => '')) ?? ''}`);
