@@ -44,20 +44,24 @@ kubectl cordon "$survivor"
 kubectl uncordon "$victim"
 k scale deployment/agent-run-workers --replicas=1
 k rollout status deployment/agent-run-workers --timeout=180s
+pod=$(k get pods -l app=agent-run-workers -o jsonpath='{.items[0].metadata.name}')
+# Keep this worker in the middle of a run until its node is killed, however long the steps below take.
+holding=false
+for i in $(seq 1 120); do
+  if k exec agent-run-effects -- node "$script" holding "$pod"; then holding=true; break; fi
+  sleep 0.5
+done
+[ "$holding" = true ]
 kubectl uncordon "$survivor"
 kubectl cordon "$victim"
 k scale deployment/agent-run-workers --replicas=2
 k rollout status deployment/agent-run-workers --timeout=180s
 kubectl uncordon "$victim"
 
-pod=
-for candidate in $(k get pods -l app=agent-run-workers -o jsonpath='{.items[*].metadata.name}'); do
-  if [ "$(k get pod "$candidate" -o jsonpath='{.spec.nodeName}')" = "$victim" ]; then pod=$candidate; fi
-done
-if [ -z "$pod" ]; then
-  echo "no worker was scheduled on $victim"; k get pods -o wide; exit 1
-fi
 # One worker must be on each node before the node is killed, or the scenario would not test a node with a worker on it.
+if [ "$(k get pod "$pod" -o jsonpath='{.spec.nodeName}')" != "$victim" ]; then
+  echo "the worker holding a run is not on $victim"; k get pods -o wide; exit 1
+fi
 on_survivor=0
 for candidate in $(k get pods -l app=agent-run-workers -o jsonpath='{.items[*].metadata.name}'); do
   [ "$(k get pod "$candidate" -o jsonpath='{.spec.nodeName}')" = "$survivor" ] && on_survivor=$((on_survivor + 1))
@@ -65,12 +69,6 @@ done
 if [ "$on_survivor" -ne 1 ]; then
   echo "expected exactly one worker on $survivor, found $on_survivor"; k get pods -o wide; exit 1
 fi
-holding=false
-for i in $(seq 1 120); do
-  if k exec agent-run-effects -- node "$script" holding "$pod"; then holding=true; break; fi
-  sleep 0.5
-done
-[ "$holding" = true ]
 
 started=$(date +%s)
 docker kill "$victim" >/dev/null

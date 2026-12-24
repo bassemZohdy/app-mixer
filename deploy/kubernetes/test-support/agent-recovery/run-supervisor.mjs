@@ -38,22 +38,31 @@ const registry = pool =>
   });
 
 if (command === 'effects') {
-  // The external system: applies every request it receives (no deduplication) and replies 300 ms later, so a
-  // crashed worker usually dies after the effect was applied but before it learned the result.
+  // The external system: applies every request it receives (no deduplication) and replies 300 ms later. POST /withhold/<pod> makes it
+  // apply that pod's next effect without ever replying, so the worker stays in the middle of that run until the test stops it: it then
+  // certainly dies after an effect was applied and before it learned the result.
   const applied = new Map(),
-    applications = [];
+    applications = [],
+    withholding = new Map();
   createServer(async (request, response) => {
     const path = new URL(request.url, 'http://localhost').pathname,
       json = (status, body) => response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
-    if (request.method === 'GET' && path === '/stats') return json(200, { applications });
+    if (request.method === 'GET' && path === '/stats') return json(200, { applications, withheld: [...withholding].filter(([, done]) => done).map(([pod]) => pod) });
+    if (request.method === 'POST' && path.startsWith('/withhold/')) {
+      const pod = decodeURIComponent(path.slice('/withhold/'.length));
+      if (!withholding.has(pod)) withholding.set(pod, false);
+      return json(200, {});
+    }
     const key = decodeURIComponent(path.slice('/effects/'.length));
     if (request.method === 'GET') return applied.has(key) ? json(200, applied.get(key)) : json(404, {});
     let body = '';
     for await (const chunk of request) body += chunk;
     const input = JSON.parse(body),
-      effect = { applied: true, ...input };
-    applications.push({ key, ...input, by: request.headers['x-node'] });
+      effect = { applied: true, ...input },
+      by = request.headers['x-node'];
+    applications.push({ key, ...input, by });
     applied.set(key, effect);
+    if (withholding.get(by) === false) return withholding.set(by, true);
     setTimeout(() => {
       if (!response.destroyed) json(200, effect);
     }, 300);
@@ -127,8 +136,12 @@ if (command === 'effects') {
       const starting = await all();
       if (starting.length !== Number(process.argv[3]) || starting.some(row => row.status !== 'queued')) throw Error('Setup found runs that are not freshly queued');
     } else if (command === 'holding') {
+      // Succeeds once the worker is in the middle of a run that it cannot finish. Seeing a run in the registry is not enough: a run lasts about a
+      // second, so the worker could finish it, and be between two runs, by the time the test stops it.
       const owner = process.argv[3];
-      if (!(await all()).some(run => run.status === 'running' && run.lease_owner === owner)) process.exit(1);
+      await fetch(`${effects}/withhold/${encodeURIComponent(owner)}`, { method: 'POST' });
+      const { withheld } = await (await fetch(effects + '/stats')).json();
+      if (!withheld.includes(owner) || !(await all()).some(run => run.status === 'running' && run.lease_owner === owner)) process.exit(1);
     } else if (command === 'done') {
       const rows = await all(),
         counts = {};

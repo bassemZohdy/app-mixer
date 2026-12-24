@@ -1480,13 +1480,11 @@ test('ingress observations record saturation and deadlines and tolerate observer
     assert.equal((await post()).status, 503);
     assert.equal((await pending).status, 503);
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(
-      observations.map(item => [item.outcome, item.status, item.reason]),
-      [
-        ['unavailable', 503, 'busy'],
-        ['unavailable', 503, 'timeout']
-      ]
-    );
+    // Two separate requests: on a slow machine the first can reach its deadline before the second arrives, so their order is not fixed.
+    assert.deepEqual(observations.map(item => [item.outcome, item.status, item.reason]).sort(), [
+      ['unavailable', 503, 'busy'],
+      ['unavailable', 503, 'timeout']
+    ]);
     const text = await metrics.render({ tenantId: 'tenant', principalId: 'admin' });
     assert.match(text, /app_mixer_agent_ingress_unavailable_total\{reason="busy"\} 1/);
     assert.match(text, /app_mixer_agent_ingress_unavailable_total\{reason="timeout"\} 1/);
