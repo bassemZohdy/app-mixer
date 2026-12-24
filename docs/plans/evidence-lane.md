@@ -61,14 +61,14 @@ Detail moved out of `TODO.md` so each task stays within the 4-line schema. Each 
 
 ## TASK-036
 
-- Checked with evidence: disconnected replication (1 of 5 boxes)
-- In repo: TASK-047 (every security-relevant PostgreSQL store anchored outside its database; today revocations, approvals, the audits and the release floor have library anchors, the agent stores none)
-- Blocked on: production scheduling of the poller and production identity for source and target
+- Checked with evidence: disconnected replication (1 of 4 boxes)
+- In repo: done: TASK-047 and FEAT-053 (ADR 0014: the agent stores accept anchors outside their database, as revocations, approvals, the audits and the release floor already did) and TASK-052 (ADR 0013: the offline executions and recovery stores do too; request keys and slots stay unanchored on purpose)
+- Blocked on: production scheduling of the poller, anchors supplied for the stores that run in production, and production identity for source and target
 
 ## TASK-037
 
-- Checked with evidence: broader admission enforcement (1 of 7 boxes)
-- In repo: TASK-047; the Data Plane already keeps its release-floor and revocation-epoch anchors on a PersistentVolumeClaim in the signed-jwt-tls-revocation-fresh-anchor-example overlay, enforced by the admission policy
+- Checked with evidence: broader admission enforcement (1 of 5 boxes)
+- In repo: done: TASK-047 (see TASK-036); the Data Plane keeps its release-floor and revocation-epoch anchors on a PersistentVolumeClaim in the signed-jwt-tls-revocation-fresh-anchor-example overlay, enforced by the admission policy
 - Blocked on: the target cluster; identity and certificate operations, automatic failover of the revocation and release-floor stores, and the validation run (the OpenShift Local attempt stopped at 11 GB of node memory)
 
 ## TASK-038
@@ -81,10 +81,10 @@ Detail moved out of `TODO.md` so each task stays within the 4-line schema. Each 
 
 ## TASK-040
 
-- Checked with evidence: the shared cost budget across nodes (1 of 5 boxes)
+- Checked with evidence: the shared cost budget across nodes (1 of 4 boxes)
 - Blocked on: production; provider-side limits on each production provider (OpenAI-compatible providers are done), trace propagation and retention, and broader metrics and coordination
 
 ## TASK-041
 
-- Checked with evidence: real provider contracts under crash (staged-s3-provider.test.mjs and action-s3-provider-crash.test.mjs against SeaweedFS, ported from the hardening branch on 2026-11-26; 1 of 4 boxes); weekly: PostgreSQL 14 to 17 with pgvector, Linux arm64
+- Checked with evidence: real provider contracts under crash (staged-s3-provider.test.mjs and action-s3-provider-crash.test.mjs against SeaweedFS, ported from the hardening branch on 2026-11-26; 1 of 3 boxes); weekly: PostgreSQL 14 to 17 with pgvector, Linux arm64
 - Blocked on: production; managed stores, a node taken down in production, a real network partition between a node and the database, and an arm64 node pool

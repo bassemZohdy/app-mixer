@@ -240,9 +240,10 @@ test('TASK-002.6.5 each acceptance checklist section states what is verified onc
       title = lines[0],
       items = lines.filter(line => /^(- \*\*|  - \[)/.test(line));
     assert.ok(items.filter(line => line.startsWith('- **Verified locally:**')).length <= 1, title + ' has more than one Verified locally line');
+    // Two items with the same first sentence are one item that was edited in one place only.
     const seen = new Set();
     for (const line of items) {
-      const opening = line.slice(0, 90);
+      const opening = line.replace(/^(- \*\*|  - \[[ x]\] )/, '').split(/[.:](?=\s|\*|$)/)[0];
       assert.equal(seen.has(opening), false, title + ' repeats: ' + opening);
       seen.add(opening);
     }
