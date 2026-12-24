@@ -4,34 +4,68 @@
 // platform clears the browser's data the app must report that its state is gone, and it must recover when
 // provisioned again. Offline provisioning needs WebCrypto Ed25519; with allowUnsupported a browser without it passes
 // by reporting that clearly. A platform whose open command can give up while the browser is still starting recognizes
-// that failure with openTimedOut; the page is then opened again, at most twice, unless the browser has requested it.
+// that failure with openTimedOut; each visit then starts by opening a blank page until the browser asks for it.
 import assert from 'node:assert/strict';
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-/** @param {{fixture:any,url:string,open:(url:string)=>Promise<unknown>,openTimedOut?:(error:any)=>boolean,kill:()=>Promise<unknown>,clearData:()=>Promise<void>,diagnostics?:()=>Promise<string>,name:string,allowUnsupported?:boolean,settleMs?:number}} platform */
-export async function runBrowserStorageScenario({ fixture, url, open, openTimedOut = () => false, kill, clearData, diagnostics, name, allowUnsupported = false, settleMs = 10000 }) {
-  const openPage = async label => {
-    const starts = fixture.starts;
-    for (let attempt = 1; ; attempt++)
-      try {
-        return await open(url);
-      } catch (error) {
-        if (!openTimedOut(error)) throw error;
-        // The browser may still be starting and open the page by itself.
-        for (const until = Date.now() + settleMs; fixture.starts === starts && Date.now() < until;) await pause(100);
-        const opened = fixture.starts > starts;
-        console.log(`${label}: opening the page timed out (attempt ${attempt} of 3); the page ${opened ? 'was requested anyway' : 'was not requested'}`);
-        if (opened) return;
-        if (attempt === 3) throw error;
-      }
+const until = async (condition, ms) => {
+  for (const deadline = Date.now() + ms; !condition() && Date.now() < deadline;) await pause(100);
+  return condition();
+};
+
+/** @param {{fixture:any,url:string,open:(url:string)=>Promise<unknown>,openTimedOut?:(error:any)=>boolean,openLimitMs?:number,kill:()=>Promise<unknown>,clearData:()=>Promise<void>,diagnostics?:()=>Promise<string>,name:string,allowUnsupported?:boolean,settleMs?:number,reportLimitMs?:number}} platform */
+export async function runBrowserStorageScenario({
+  fixture,
+  url,
+  open,
+  openTimedOut,
+  openLimitMs = 300000,
+  kill,
+  clearData,
+  diagnostics,
+  name,
+  allowUnsupported = false,
+  settleMs = 10000,
+  reportLimitMs = 120000
+}) {
+  /** Opens an address and tells whether the command gave up. The browser may still open the page later. */
+  const gaveUp = async address => {
+    try {
+      await open(address);
+      return false;
+    } catch (error) {
+      if (!openTimedOut?.(error)) throw error;
+      return true;
+    }
   };
-  const visit = async (label, seconds = 120) => {
+  // Only the blank page may be opened again and again: two copies of the scenario's page would write to the browser's storage at the same time.
+  const startBrowser = async label => {
+    const started = Date.now(),
+      { blanks } = fixture;
+    for (let attempt = 1; ; attempt++) {
+      const timedOut = await gaveUp(new URL('/blank.html', url).href),
+        answered = await until(() => fixture.blanks > blanks, settleMs),
+        seconds = Math.round((Date.now() - started) / 1000);
+      if (timedOut || !answered)
+        console.log(`${label}: attempt ${attempt} to open a blank page ${timedOut ? 'timed out' : 'returned'}, and the browser ${answered ? 'asked' : 'had not asked'} for it after ${seconds} s`);
+      if (answered) {
+        // Blank pages from earlier attempts may still arrive; the scenario's page comes after them.
+        if (attempt > 1) await pause(settleMs);
+        return;
+      }
+      if (Date.now() - started >= openLimitMs) throw Error(`${label}: ${name} did not open a page within ${seconds} s`);
+    }
+  };
+  const visit = async label => {
+    if (openTimedOut) await startBrowser(label);
     fixture.report = undefined;
-    await openPage(label);
-    const deadline = Date.now() + seconds * 1000;
-    while (fixture.report === undefined && Date.now() < deadline) await pause(500);
-    if (fixture.report === undefined) throw Error(`${label}: ${name} did not report within ${seconds} s\n${(await diagnostics?.().catch(() => '')) ?? ''}`);
+    const { starts } = fixture;
+    if (await gaveUp(url)) console.log(`${label}: the command to open the page timed out; waiting for the page`);
+    if (!(await until(() => fixture.report !== undefined, reportLimitMs))) {
+      const asked = fixture.starts > starts ? 'opened the page but' : 'did not ask for the page and';
+      throw Error(`${label}: ${name} ${asked} did not report within ${reportLimitMs / 1000} s\n${(await diagnostics?.().catch(() => '')) ?? ''}`);
+    }
     console.log(label, JSON.stringify(fixture.report));
     return fixture.report;
   };

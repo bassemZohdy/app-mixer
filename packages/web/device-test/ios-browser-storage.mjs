@@ -26,10 +26,12 @@ console.log('simulator', device.name, device.runtime, device.udid);
 const { keys, carried } = createGrant(),
   fixture = await startProvisioningServer({ dist, keys, carried });
 const boot = async () => {
+  const started = Date.now();
   await simctl('boot', device.udid).catch(error => {
     if (!/current state: Booted/.test(String(error.stderr))) throw error;
   });
   await simctl('bootstatus', device.udid, '-b');
+  console.log(`simulator booted in ${Math.round((Date.now() - started) / 1000)} s`);
 };
 try {
   await boot();
@@ -39,7 +41,7 @@ try {
     name: 'Safari on iOS',
     allowUnsupported: process.env.ALLOW_UNSUPPORTED === '1',
     open: url => simctl('openurl', device.udid, url),
-    // On a busy machine simctl gives up after a minute while Safari is still starting (NSPOSIXErrorDomain 60).
+    // On a busy machine simctl gives up while Safari is still starting, mostly in a simulator that has just booted (NSPOSIXErrorDomain 60).
     openTimedOut: error => /NSPOSIXErrorDomain, code=60\b/.test(String(error?.stderr)),
     kill: () => simctl('terminate', device.udid, safari).catch(() => {}),
     clearData: async () => {

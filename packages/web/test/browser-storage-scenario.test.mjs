@@ -1,18 +1,19 @@
 // The phone storage scenario (device-test/browser-storage-scenario.mjs) runs on real platforms in CI. Here a stand-in for the browser checks how it opens
-// the page when the platform's open command gives up, which `xcrun simctl openurl` does on a busy machine while Safari is still starting.
+// pages when the platform's open command gives up, which `xcrun simctl openurl` does on a busy machine while Safari is still starting.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runBrowserStorageScenario } from '../device-test/browser-storage-scenario.mjs';
 import { startProvisioningServer } from './support/provisioning-fixture.mjs';
 
-/** Runs the scenario; `opening(attempt, page)` stands for the open command, and `page()` for the browser loading the page and reporting. */
-const scenario = async (opening, settleMs) => {
+/** Runs the scenario; `opening(attempt, load)` stands for the open command, and `load()` for the browser loading what it was asked to open. */
+const scenario = async (opening, options) => {
   const fixture = await startProvisioningServer({ dist: '', keys: {}, carried: '' }),
-    url = `http://127.0.0.1:${fixture.port}/app.html`;
-  let stored = false,
-    opens = 0;
-  const page = async () => {
-    await (await fetch(url)).text();
+    url = `http://127.0.0.1:${fixture.port}/app.html`,
+    opened = [];
+  let stored = false;
+  const load = async address => {
+    assert.equal((await fetch(address)).status, 200);
+    if (address !== url) return;
     stored ||= fixture.withGrant;
     const report = stored ? { tampered: 'Invalid offline provisioning', principal: 'field-worker', version: 5, queued: ['site-1', 'site-2'], requests: 0 } : { fatal: 'no provisioned state' };
     await fetch(new URL('/result', url), { method: 'POST', body: JSON.stringify(report) });
@@ -21,41 +22,61 @@ const scenario = async (opening, settleMs) => {
     fixture,
     url,
     name: 'A stand-in browser',
-    open: () => opening(++opens, page),
+    open: address => {
+      opened.push(address === url ? 'page' : 'blank');
+      return opening(opened.length, () => load(address));
+    },
     openTimedOut: error => error.message === 'timed out',
     kill: async () => {},
     clearData: async () => {
       stored = false;
     },
-    settleMs
+    settleMs: 50,
+    ...options
   });
   const [result] = await Promise.allSettled([run]);
   fixture.server.closeAllConnections();
   await new Promise(resolve => fixture.server.close(resolve));
-  return { result: result.value ?? result.reason.message, opens };
+  return { result: result.value ?? result.reason.message, opened: opened.join(' ') };
 };
 
-test('FIX-057 the phone storage scenario opens the page again when the open command gives up', async () => {
-  const opening = async (attempt, page) => {
-    if (attempt === 1 || attempt === 2 || attempt === 4) throw Error('timed out');
-    await page();
+// Two copies of the page would write to the browser's storage at the same time, and one of them would report a conflict.
+test('FIX-057 the phone storage scenario opens a blank page until the browser asks for it, and its own page once', async () => {
+  const opening = async (attempt, load) => {
+    if (attempt === 1 || attempt === 2 || attempt === 5) throw Error('timed out');
+    await load();
   };
-  assert.deepEqual(await scenario(opening, 50), { result: 'passed', opens: 4 + 3 });
+  assert.deepEqual(await scenario(opening), { result: 'passed', opened: 'blank blank blank page blank blank page blank page blank page' });
 });
 
-test('FIX-057 a page that the browser opens after all is not opened twice', async () => {
-  const opening = async (attempt, page) => {
-    if (attempt !== 1) return page();
-    setTimeout(page, 200);
+test('FIX-057 a page that the browser opens after the open command gave up is not opened again', async () => {
+  const opening = async (attempt, load) => {
+    if (attempt > 2) return load();
+    setTimeout(load, 100);
     throw Error('timed out');
   };
-  assert.deepEqual(await scenario(opening, 5000), { result: 'passed', opens: 4 });
+  assert.deepEqual(await scenario(opening, { settleMs: 1000 }), { result: 'passed', opened: 'blank page blank page blank page blank page' });
 });
 
-test('FIX-057 the third timeout in a row and any other failure to open are reported', async () => {
+test('FIX-057 a browser that never opens a page, and any other failure to open one, are reported', async () => {
   const failing = message => async () => {
     throw Error(message);
   };
-  assert.deepEqual(await scenario(failing('timed out'), 50), { result: 'timed out', opens: 3 });
-  assert.deepEqual(await scenario(failing('Invalid device'), 50), { result: 'Invalid device', opens: 1 });
+  const silent = await scenario(failing('timed out'), { openLimitMs: 300 });
+  assert.match(silent.result, /^first start with the grant: A stand-in browser did not open a page within \d+ s$/);
+  assert.match(silent.opened, /^blank( blank)+$/);
+  assert.deepEqual(await scenario(failing('Invalid device')), { result: 'Invalid device', opened: 'blank' });
+  // The browser answers with the blank page and then never opens the scenario's page.
+  const stuck = await scenario(
+    async (attempt, load) => {
+      if (attempt === 1) return load();
+      throw Error('timed out');
+    },
+    { reportLimitMs: 300 }
+  );
+  assert.deepEqual(stuck, { result: 'first start with the grant: A stand-in browser did not ask for the page and did not report within 0.3 s\n', opened: 'blank page' });
+});
+
+test('FIX-057 a platform whose open command does not give up opens only the page', async () => {
+  assert.deepEqual(await scenario((_attempt, load) => load(), { openTimedOut: undefined }), { result: 'passed', opened: 'page page page page' });
 });
