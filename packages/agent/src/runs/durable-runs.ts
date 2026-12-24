@@ -224,8 +224,8 @@ export class SqliteAgentRuns {
     try {
       this.db.exec('PRAGMA busy_timeout=5000');
       // Several processes may initialize the same new file at once, and every statement below is idempotent. The schema statements used to commit one by one,
-      // so a disk stall longer than the busy timeout while one opener held the write lock failed the others with "database is locked". Installing the schema in
-      // one transaction leaves a single lock window per opener, and an initialization pass that still times out is retried a bounded number of times.
+      // and on a slow disk that many writes kept the other openers waiting for longer than the busy timeout ("database is locked"). The whole schema commits
+      // once, so there is a single lock window per opener, and an initialization pass that still times out is retried a bounded number of times.
       retryWhenBusy(() => this.installSchema());
     } catch (error) {
       this.db.close();
@@ -289,18 +289,11 @@ export class SqliteAgentRuns {
   CREATE TABLE IF NOT EXISTS agent_delegation_waits (tenant_id TEXT NOT NULL,agent_id TEXT NOT NULL,run_id TEXT NOT NULL,grant_id TEXT NOT NULL,grant_revision INTEGER NOT NULL,principal_id TEXT NOT 
     NULL,PRIMARY KEY(tenant_id,agent_id,run_id));
   CREATE TABLE IF NOT EXISTS agent_approval_waits (tenant_id TEXT NOT NULL,agent_id TEXT NOT NULL,run_id TEXT NOT NULL,action_id TEXT NOT NULL,PRIMARY KEY(tenant_id,agent_id,run_id));`);
-      this.db.exec('COMMIT');
-    } catch (error) {
-      this.db.exec('ROLLBACK');
-      throw error;
-    }
-    this.ensureCreationOrder();
-    ensureAgentNoticeSchema(this.db);
-    ensureAgentRunHistory(this.db);
-    ensureAgentRunTerminalSchema(this.db);
-    ensureAgentTraceSchema(this.db);
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
+      this.ensureCreationOrder();
+      ensureAgentNoticeSchema(this.db);
+      ensureAgentRunHistory(this.db);
+      ensureAgentRunTerminalSchema(this.db);
+      ensureAgentTraceSchema(this.db);
       this.db.exec(`DROP TRIGGER IF EXISTS agent_run_wakeups_no_update;
    CREATE TRIGGER agent_run_wakeups_no_update BEFORE UPDATE ON agent_run_wakeups WHEN NOT (NEW.id IS OLD.id AND NEW.tenant_id IS OLD.tenant_id AND NEW.agent_id IS OLD.agent_id AND NEW.source_id IS 
      OLD.source_id AND NEW.event_id IS OLD.event_id AND NEW.principal_id IS OLD.principal_id AND NEW.event_type IS OLD.event_type AND NEW.payload_hash IS OLD.payload_hash AND NEW.run_id IS OLD.run_id 
@@ -314,65 +307,58 @@ export class SqliteAgentRuns {
   }
   /** Runs start in creation order: every run gets a monotonic `created_seq` (backfilled from the row order of databases written before the column existed). */
   private ensureCreationOrder(): void {
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
-      assertSchemaSupported(this.db, 'agent_runs', 2);
-      if (
-        !this.db
-          .prepare('PRAGMA table_info(agent_runs)')
-          .all()
-          .some(column => column.name === 'created_seq')
-      )
-        this.db.exec('ALTER TABLE agent_runs ADD COLUMN created_seq INTEGER NOT NULL DEFAULT 0;UPDATE agent_runs SET created_seq=rowid;');
-      this.db.exec(
-        'CREATE INDEX IF NOT EXISTS agent_runs_created ON agent_runs(created_seq);CREATE INDEX IF NOT EXISTS agent_runs_queued_order ON agent_runs(tenant_id,agent_id,status,archived,created_seq,' +
-          'run_id);CREATE TRIGGER IF NOT EXISTS agent_runs_sequence AFTER INSERT ON agent_runs WHEN NEW.created_seq=0 BEGIN UPDATE agent_runs SET created_seq=(SELECT COALESCE(MAX(created_seq),' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '0)+1 FROM agent_runs) WHERE rowid=NEW.rowid; END;'
-      );
-      recordSchemaVersion(this.db, 'agent_runs', 2);
-      this.db.exec('COMMIT');
-    } catch (error) {
-      this.db.exec('ROLLBACK');
-      throw error;
-    }
+    assertSchemaSupported(this.db, 'agent_runs', 2);
+    if (
+      !this.db
+        .prepare('PRAGMA table_info(agent_runs)')
+        .all()
+        .some(column => column.name === 'created_seq')
+    )
+      this.db.exec('ALTER TABLE agent_runs ADD COLUMN created_seq INTEGER NOT NULL DEFAULT 0;UPDATE agent_runs SET created_seq=rowid;');
+    this.db.exec(
+      'CREATE INDEX IF NOT EXISTS agent_runs_created ON agent_runs(created_seq);CREATE INDEX IF NOT EXISTS agent_runs_queued_order ON agent_runs(tenant_id,agent_id,status,archived,created_seq,' +
+        'run_id);CREATE TRIGGER IF NOT EXISTS agent_runs_sequence AFTER INSERT ON agent_runs WHEN NEW.created_seq=0 BEGIN UPDATE agent_runs SET created_seq=(SELECT COALESCE(MAX(created_seq),' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '' +
+        '0)+1 FROM agent_runs) WHERE rowid=NEW.rowid; END;'
+    );
+    recordSchemaVersion(this.db, 'agent_runs', 2);
   }
   /**
    * Delete run-start records older than `retainDays` (1 to 3,660) from `now`, for every tenant and agent of this database, and return how many were removed.

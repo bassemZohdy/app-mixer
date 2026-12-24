@@ -48,7 +48,8 @@ test('FIX-055 a test file that never exits is stopped, named and reported, and t
       error => error
     );
     assert.equal(failure.code, 1, 'the run ended by itself');
-    assert.match(failure.stdout, /packages[/\\]core[/\\]test[/\\]sample\.test\.mjs was still running after 5 seconds and was stopped\. Still open: .*Timeout/);
+    // The runner's output doubles the backslashes of a Windows path.
+    assert.match(failure.stdout, /packages[/\\]+core[/\\]+test[/\\]+sample\.test\.mjs was still running after 5 seconds and was stopped\. Still open: .*Timeout/);
     assert.match(failure.stdout, /not ok \d+ - .*core.*sample\.test\.mjs|✖ .*core.*sample\.test\.mjs/);
     assert.match(failure.stdout, /pass 6/, 'every test passed, the five other files included');
     for (const value of ['0', '1.5', '100000', 'x', ''])

@@ -3,10 +3,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { Worker } from 'node:worker_threads';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SqliteApplicationStore } from '../dist/index.js';
 
 const worker = fileURLToPath(new URL('./fixtures/open-store-worker.mjs', import.meta.url));
 const start = path => {
@@ -49,4 +51,55 @@ test('processes opening the same new store at the same moment all succeed', { ti
     }
   }
   assert.deepEqual(failures, []);
+});
+
+const initial = { id: 'demo', schemaVersion: 1, revision: 0, pages: [] };
+/** Transactions in the write-ahead log: the last frame of each one carries the size of the database. */
+const commits = path => {
+  const log = readFileSync(`${path}-wal`),
+    frame = 24 + log.readUInt32BE(8);
+  let count = 0;
+  for (let at = 32; at + frame <= log.length; at += frame) if (log.readUInt32BE(at + 4) > 0) count++;
+  return count;
+};
+
+// Every commit waits for the disk. One commit per statement kept the lock for longer than the busy timeout on a slow disk, seen on Windows CI.
+test('FIX-061 opening a new store commits once', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'app-mixer-open-')),
+    path = join(dir, 'definitions.sqlite');
+  let store;
+  try {
+    store = new SqliteApplicationStore(path, initial);
+    assert.equal(commits(path), 1);
+    assert.deepEqual(store.getDraft(), initial);
+  } finally {
+    store?.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
+});
+
+test('FIX-061 opening a store waits for a lock that outlasts one busy timeout', { timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'app-mixer-open-')),
+    path = join(dir, 'definitions.sqlite');
+  const holder = new Worker(
+    `const { DatabaseSync } = require('node:sqlite'), { parentPort, workerData } = require('node:worker_threads');
+    const db = new DatabaseSync(workerData);
+    db.exec('PRAGMA journal_mode=WAL;BEGIN IMMEDIATE');
+    parentPort.postMessage('locked');
+    setTimeout(() => { db.exec('COMMIT'); db.close(); }, 6500);`,
+    { eval: true, workerData: path }
+  );
+  const exited = new Promise(resolve => holder.once('exit', resolve));
+  let store;
+  try {
+    await new Promise((resolve, reject) => holder.once('message', resolve).once('error', reject));
+    const started = Date.now();
+    store = new SqliteApplicationStore(path, initial);
+    assert.ok(Date.now() - started > 5000, 'the lock was held for longer than the busy timeout');
+    assert.deepEqual(store.getDraft(), initial);
+  } finally {
+    store?.close();
+    await exited;
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
 });

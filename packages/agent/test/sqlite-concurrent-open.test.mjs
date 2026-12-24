@@ -3,10 +3,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SqliteAgentRuns } from '../dist/index.js';
 
 const worker = fileURLToPath(new URL('./fixtures/open-runs-worker.mjs', import.meta.url));
 const start = path => {
@@ -49,4 +50,23 @@ test('processes opening the same new run registry at the same moment all succeed
     }
   }
   assert.deepEqual(failures, []);
+});
+
+// Every commit waits for the disk. One commit per statement kept the lock for longer than the busy timeout on a slow disk, seen on Windows CI.
+test('FIX-061 opening a new run registry commits once', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'app-mixer-open-runs-')),
+    path = join(dir, 'runs.sqlite');
+  let runs;
+  try {
+    runs = new SqliteAgentRuns(path);
+    // The last frame of each transaction in the write-ahead log carries the size of the database.
+    const log = readFileSync(`${path}-wal`),
+      frame = 24 + log.readUInt32BE(8);
+    let commits = 0;
+    for (let at = 32; at + frame <= log.length; at += frame) if (log.readUInt32BE(at + 4) > 0) commits++;
+    assert.equal(commits, 1);
+  } finally {
+    runs?.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
 });
