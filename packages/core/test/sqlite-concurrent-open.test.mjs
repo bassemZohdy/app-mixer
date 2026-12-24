@@ -4,11 +4,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import { Worker } from 'node:worker_threads';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SqliteApplicationStore } from '../dist/index.js';
+import * as core from '../dist/index.js';
+import { walCommits } from '../../shared/test/fixtures/wal-commits.mjs';
 
 const worker = fileURLToPath(new URL('./fixtures/open-store-worker.mjs', import.meta.url));
 const start = path => {
@@ -53,27 +54,47 @@ test('processes opening the same new store at the same moment all succeed', { ti
   assert.deepEqual(failures, []);
 });
 
-const initial = { id: 'demo', schemaVersion: 1, revision: 0, pages: [] };
-/** Transactions in the write-ahead log: the last frame of each one carries the size of the database. */
-const commits = path => {
-  const log = readFileSync(`${path}-wal`),
-    frame = 24 + log.readUInt32BE(8);
-  let count = 0;
-  for (let at = 32; at + frame <= log.length; at += frame) if (log.readUInt32BE(at + 4) > 0) count++;
-  return count;
+const { SqliteApplicationStore } = core,
+  initial = { id: 'demo', schemaVersion: 1, revision: 0, pages: [] };
+const stores = {
+  SqliteApplicationStore: path => new SqliteApplicationStore(path, initial),
+  SqliteCapabilityAudit: path => new core.SqliteCapabilityAudit(path),
+  SqliteDataProvider: path => new core.SqliteDataProvider(path),
+  SqliteJwtRevocations: path => new core.SqliteJwtRevocations(path, { issuer: 'https://issuer.example' }),
+  SqliteOfflineQueue: path => new core.SqliteOfflineQueue(path, { enabled: true, maxAttempts: 3, retryDelayMs: 0 }),
+  SqlitePromotionSigningAudit: path => new core.SqlitePromotionSigningAudit(path),
+  SqliteRemoteRollout: path =>
+    new core.SqliteRemoteRollout(
+      path,
+      {
+        rolloutConfig: { safe: true, applicationId: 'app', sourceEnvironment: 'staging', targetEnvironment: 'production' },
+        rolloutRepository: { getPublished() {}, getPromotionFloor() {} }
+      },
+      { tenantId: 'tenant', principalId: 'operator' }
+    ),
+  SqliteStagedOperations: path => new core.SqliteStagedOperations(path)
 };
 
 // Every commit waits for the disk. One commit per statement kept the lock for longer than the busy timeout on a slow disk, seen on Windows CI.
-test('FIX-061 opening a new store commits once', () => {
+test('FIX-062 every SQLite store creates its tables in one commit', () => {
+  assert.deepEqual(
+    Object.keys(core)
+      .filter(name => name.startsWith('Sqlite'))
+      .sort(),
+    Object.keys(stores),
+    'every exported SQLite store has a case here'
+  );
   const dir = mkdtempSync(join(tmpdir(), 'app-mixer-open-')),
-    path = join(dir, 'definitions.sqlite');
-  let store;
+    counts = {};
   try {
-    store = new SqliteApplicationStore(path, initial);
-    assert.equal(commits(path), 1);
-    assert.deepEqual(store.getDraft(), initial);
+    for (const [name, open] of Object.entries(stores)) {
+      const path = join(dir, name + '.sqlite'),
+        store = open(path);
+      counts[name] = walCommits(path);
+      store.close();
+    }
+    assert.deepEqual(counts, Object.fromEntries(Object.keys(stores).map(name => [name, 1])));
   } finally {
-    store?.close();
     rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });

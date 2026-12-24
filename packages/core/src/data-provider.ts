@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { openDatabase } from '@app-mixer/shared';
+import { installSchema, openDatabase } from '@app-mixer/shared';
 import { AppMixerError } from './errors.js';
 
 export type DataScope = { tenantId: string; applicationId: string };
@@ -141,7 +141,8 @@ export class SqliteDataProvider implements DataProvider {
     this.migrationMaxBytes = limits?.maxBytes ?? 16 * 1024 * 1024;
     this.db = openDatabase(path);
     try {
-      this.db.exec(`PRAGMA busy_timeout=5000;
+      installSchema(this.db, () => {
+        this.db.exec(`PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS business_records (
         tenant_id TEXT NOT NULL, application_id TEXT NOT NULL, collection_id TEXT NOT NULL,
         record_id TEXT NOT NULL, revision INTEGER NOT NULL, value TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0,
@@ -183,16 +184,10 @@ export class SqliteDataProvider implements DataProvider {
         BEGIN SELECT RAISE(ABORT, 'Migration history is immutable'); END;
       CREATE TRIGGER IF NOT EXISTS business_migrations_no_update BEFORE UPDATE ON business_schema_migrations BEGIN SELECT RAISE(ABORT, 'Migration history is immutable'); END;
       CREATE TRIGGER IF NOT EXISTS business_migrations_no_delete BEFORE DELETE ON business_schema_migrations BEGIN SELECT RAISE(ABORT, 'Migration history is immutable'); END;`);
-      this.db.exec('BEGIN IMMEDIATE');
-      try {
         const columns = this.db.prepare('PRAGMA table_info(business_schema_migration_audit)').all();
         if (!columns.some(column => column.name === 'output_digest')) this.db.exec('ALTER TABLE business_schema_migration_audit ADD COLUMN output_digest TEXT');
         if (!columns.some(column => column.name === 'plan_digest')) this.db.exec('ALTER TABLE business_schema_migration_audit ADD COLUMN plan_digest TEXT');
-        this.db.exec('COMMIT');
-      } catch (error) {
-        this.db.exec('ROLLBACK');
-        throw error;
-      }
+      });
     } catch (error) {
       this.db.close();
       throw error;

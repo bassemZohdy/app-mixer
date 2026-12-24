@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { CapabilityRegistry, CapabilityOutcomeUncertainError, type InvocationContext } from './capabilities.js';
 import { checkKey, dataCopy, type DataScope } from './data-provider.js';
-import { openDatabase } from '@app-mixer/shared';
+import { installSchema, openDatabase } from '@app-mixer/shared';
 import { AppMixerError } from './errors.js';
 
 export type OfflineStatus = 'pending' | 'running' | 'conflict' | 'uncertain' | 'exhausted' | 'succeeded' | 'discarded';
@@ -58,7 +58,8 @@ export class SqliteOfflineQueue {
     this.retryDelayMs = options.retryDelayMs;
     this.db = openDatabase(path);
     try {
-      this.db.exec(`PRAGMA busy_timeout=5000;
+      installSchema(this.db, () =>
+        this.db.exec(`PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS offline_operations (
         tenant_id TEXT NOT NULL, application_id TEXT NOT NULL, principal_id TEXT NOT NULL,
         id TEXT NOT NULL, operation_id TEXT NOT NULL, request_key TEXT NOT NULL,
@@ -108,7 +109,8 @@ export class SqliteOfflineQueue {
       CREATE TRIGGER IF NOT EXISTS offline_recovery_events_no_replace BEFORE INSERT ON offline_recovery_events WHEN NEW.id>0 AND EXISTS(SELECT 1 FROM offline_recovery_events WHERE id=NEW.id) BEGIN 
         SELECT RAISE(ABORT,'Offline recovery evidence is immutable'); END;
       CREATE TRIGGER IF NOT EXISTS offline_recovery_events_no_update BEFORE UPDATE ON offline_recovery_events BEGIN SELECT RAISE(ABORT,'Offline recovery evidence is immutable'); END;
-      CREATE TRIGGER IF NOT EXISTS offline_recovery_events_no_delete BEFORE DELETE ON offline_recovery_events BEGIN SELECT RAISE(ABORT,'Offline recovery evidence is immutable'); END;`);
+      CREATE TRIGGER IF NOT EXISTS offline_recovery_events_no_delete BEFORE DELETE ON offline_recovery_events BEGIN SELECT RAISE(ABORT,'Offline recovery evidence is immutable'); END;`)
+      );
     } catch (error) {
       this.db.close();
       throw error;

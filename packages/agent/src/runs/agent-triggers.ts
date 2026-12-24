@@ -4,7 +4,7 @@ import { ensureTriggerReceiptSchema } from './agent-trigger-receipts.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { SqliteAgentRuns, type AgentRunScope } from './durable-runs.js';
 import { insertAgentTraceParent, parseAgentTraceParent } from './agent-trace-context.js';
-import { openDatabase } from '@app-mixer/shared';
+import { installSchema, openDatabase } from '@app-mixer/shared';
 import { isIdentifier } from '../validation.js';
 import { AgentError } from '../errors.js';
 
@@ -18,7 +18,8 @@ export class SqliteAgentTriggers {
   constructor(path: string) {
     this.db = openDatabase(path);
     try {
-      this.db.exec(`PRAGMA busy_timeout=5000;
+      installSchema(this.db, () => {
+        this.db.exec(`PRAGMA busy_timeout=5000;
   CREATE TABLE IF NOT EXISTS agent_trigger_inbox (
    tenant_id TEXT NOT NULL,agent_id TEXT NOT NULL,source_id TEXT NOT NULL,event_id TEXT NOT NULL,principal_id TEXT NOT NULL,
    event_type TEXT NOT NULL,payload TEXT NOT NULL,payload_hash TEXT NOT NULL,run_id TEXT NOT NULL,
@@ -30,8 +31,9 @@ export class SqliteAgentTriggers {
     agent_id=NEW.agent_id AND run_id=NEW.run_id) BEGIN SELECT RAISE(ABORT,'Trigger redactions are immutable'); END;
   CREATE TRIGGER IF NOT EXISTS agent_trigger_redactions_no_update BEFORE UPDATE ON agent_trigger_redactions BEGIN SELECT RAISE(ABORT,'Trigger redactions are immutable'); END;
   CREATE TRIGGER IF NOT EXISTS agent_trigger_redactions_no_delete BEFORE DELETE ON agent_trigger_redactions BEGIN SELECT RAISE(ABORT,'Trigger redactions are immutable'); END;`);
-      if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_runs'").get()) throw Error('Run registry unavailable');
-      ensureTriggerReceiptSchema(this.db);
+        if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_runs'").get()) throw Error('Run registry unavailable');
+        ensureTriggerReceiptSchema(this.db);
+      });
     } catch (error) {
       this.db.close();
       throw error;

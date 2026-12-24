@@ -2,7 +2,7 @@
 
 Every SQLite-backed store in `@app-mixer/core` and `@app-mixer/agent` opens its database with `PRAGMA busy_timeout=5000` and `PRAGMA journal_mode=WAL`. Write-ahead logging lets several readers and one writer proceed at the same time, so a run registry, action journal, approvals, budgets and notices that share one file no longer queue behind each other's reads. `synchronous` stays at its default (`FULL`), so a committed transaction, including the journal's `dispatching` record, survives a power loss; durability was not traded for speed. `:memory:` databases are unaffected.
 
-Several processes may initialize the same new file at once, for example workers started together. The application store and the run registry each install their schema in a single transaction, so the other processes wait for one commit and not for one per statement, which matters on a slow disk. If a pass still exhausts the busy timeout while another opener holds the write lock, they retry the idempotent initialization a bounded number of times instead of failing with `database is locked`.
+Several processes may initialize the same new file at once, for example workers started together. Every store installs its schema in a single transaction, so the other processes wait for one commit and not for one per statement, which matters on a slow disk. If a pass still exhausts the busy timeout while another opener holds the write lock, it is repeated a bounded number of times instead of failing with `database is locked`. Opening a file whose schema is already installed does not wait for a writer; only the application store, the run registry, the staged operations and the remote rollout take the write lock on every open.
 
 ## Files
 
@@ -19,7 +19,7 @@ Keep a database on a local disk: WAL needs shared memory between processes on on
 
 ## Adding a store
 
-Open the database with `PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;`. `packages/core/test/sqlite-wal.test.mjs` fails for any source file that calls `new DatabaseSync(` without the WAL pragma.
+Open the database with `openDatabase(path)` from `@app-mixer/shared`, which sets the busy timeout and WAL, and create or upgrade its tables inside `installSchema(db, () => { … })`, which commits once. The step runs first with writes forbidden, to see whether anything is missing, and then in one transaction, so it must be synchronous and safe to repeat. `packages/core/test/sqlite-wal.test.mjs` fails for a source file that opens a database without WAL, and `packages/core/test/sqlite-concurrent-open.test.mjs` and `packages/agent/test/sqlite-concurrent-open.test.mjs` fail for an exported store that commits more than once or has no case there.
 
 ## Contention benchmark
 

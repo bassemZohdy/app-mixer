@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { checkPromotionPackage, createPromotionPackage, validEnvironment } from './promotion.js';
 import { checkPromotionEvidence, type PromotionSignatureEvidence } from './signed-promotion.js';
 import { ApplicationStore, validate, enforcePublicationGuard, definitionSha256, type ApplicationDefinition, type Patch, type PublicationGuard, type PublicationProvenance } from './index.js';
-import { openDatabase, retryWhenBusy } from '@app-mixer/shared';
+import { installSchema, openDatabase } from '@app-mixer/shared';
 import { AppMixerError } from './errors.js';
 import { validatePublishable } from './component-validation.js';
 
@@ -24,9 +24,7 @@ export class SqliteApplicationStore {
     this.db = openDatabase(path);
     try {
       this.db.exec('PRAGMA busy_timeout = 5000');
-      // Several processes may open the same new file at once, and all of this can be repeated. It used to commit statement by statement, and on a slow disk that
-      // many writes kept the others waiting for longer than the busy timeout ("database is locked"). Now it commits once, and a pass that still times out is retried.
-      retryWhenBusy(() => this.transaction(() => this.installSchema(initial)));
+      installSchema(this.db, () => this.installSchema(initial));
     } catch (error) {
       this.db.close();
       throw error;

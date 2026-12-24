@@ -2,7 +2,7 @@ import { RemoteControlImportCancelledError, RemoteControlImportPreflightUnavaila
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import type { createRemoteControlConnector } from './remote-control-connector.js';
-import { openDatabase } from '@app-mixer/shared';
+import { installSchema, openDatabase } from '@app-mixer/shared';
 import { AppMixerError } from './errors.js';
 
 type Actor = { tenantId: string; principalId: string };
@@ -38,8 +38,9 @@ export class SqliteRemoteRollout {
     this.key = JSON.stringify([this.actor.tenantId, c.applicationId, c.sourceEnvironment, c.targetEnvironment]);
     this.db = openDatabase(path);
     try {
-      this.db
-        .exec(`PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS remote_rollouts (id TEXT PRIMARY KEY, phase TEXT NOT NULL CHECK(phase IN ('idle','running','importing','uncertain')), token TEXT, 
+      installSchema(this.db, () => {
+        this.db
+          .exec(`PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS remote_rollouts (id TEXT PRIMARY KEY, phase TEXT NOT NULL CHECK(phase IN ('idle','running','importing','uncertain')), token TEXT, 
           source_version INTEGER, expected_version INTEGER);
    CREATE TABLE IF NOT EXISTS remote_rollout_recovery_events (event_id INTEGER PRIMARY KEY AUTOINCREMENT,rollout_id TEXT NOT NULL,principal_id TEXT NOT NULL,reference TEXT NOT NULL,phase TEXT NOT 
      NULL,
@@ -49,7 +50,8 @@ export class SqliteRemoteRollout {
    CREATE TRIGGER IF NOT EXISTS remote_rollout_recovery_no_delete BEFORE DELETE ON remote_rollout_recovery_events BEGIN SELECT RAISE(ABORT,'Recovery evidence is immutable'); END;
    CREATE TRIGGER IF NOT EXISTS remote_rollout_recovery_no_replace BEFORE INSERT ON remote_rollout_recovery_events WHEN NEW.event_id>0 AND EXISTS(SELECT 1 FROM remote_rollout_recovery_events WHERE 
      event_id=NEW.event_id) BEGIN SELECT RAISE(ABORT,'Recovery evidence is immutable'); END;`);
-      this.db.prepare("INSERT OR IGNORE INTO remote_rollouts(id,phase) VALUES (?,'idle')").run(this.key);
+        this.db.prepare("INSERT OR IGNORE INTO remote_rollouts(id,phase) VALUES (?,'idle')").run(this.key);
+      });
     } catch (error) {
       this.db.close();
       throw error;

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { DatabaseSync } from 'node:sqlite';
-import { openDatabase } from '@app-mixer/shared';
+import { installSchema, openDatabase } from '@app-mixer/shared';
 
 const identifier = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$/);
 const unique = (items: string[]) => new Set(items).size === items.length;
@@ -57,7 +57,8 @@ export class SqliteAgentDefinitions {
   constructor(path: string) {
     this.db = openDatabase(path);
     try {
-      this.db.exec(`PRAGMA busy_timeout=5000;
+      installSchema(this.db, () =>
+        this.db.exec(`PRAGMA busy_timeout=5000;
    CREATE TABLE IF NOT EXISTS agent_definitions (
     tenant_id TEXT NOT NULL,agent_id TEXT NOT NULL,version INTEGER NOT NULL,manifest TEXT NOT NULL,
     PRIMARY KEY(tenant_id,agent_id,version)
@@ -66,7 +67,8 @@ export class SqliteAgentDefinitions {
     WHEN EXISTS(SELECT 1 FROM agent_definitions WHERE tenant_id=NEW.tenant_id AND agent_id=NEW.agent_id AND version=NEW.version)
     BEGIN SELECT RAISE(ABORT,'Agent definition versions are immutable'); END;
    CREATE TRIGGER IF NOT EXISTS agent_definitions_no_update BEFORE UPDATE ON agent_definitions BEGIN SELECT RAISE(ABORT,'Agent definition versions are immutable'); END;
-   CREATE TRIGGER IF NOT EXISTS agent_definitions_no_delete BEFORE DELETE ON agent_definitions BEGIN SELECT RAISE(ABORT,'Agent definition versions are immutable'); END;`);
+   CREATE TRIGGER IF NOT EXISTS agent_definitions_no_delete BEFORE DELETE ON agent_definitions BEGIN SELECT RAISE(ABORT,'Agent definition versions are immutable'); END;`)
+      );
     } catch (error) {
       this.db.close();
       throw error;

@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { type AgentDelegation } from '../configured-runtime.js';
 import { type AgentRunScope } from './durable-runs.js';
-import { openDatabase } from '@app-mixer/shared';
+import { installSchema, openDatabase } from '@app-mixer/shared';
 import { isIdentifier, isNonNegativeInteger } from '../validation.js';
 
 type Actor = { tenantId: string; principalId: string };
@@ -49,7 +49,8 @@ export class SqliteAgentDelegations {
     this.maxPending = options.maxPending;
     this.db = openDatabase(path);
     try {
-      this.db.exec(`PRAGMA busy_timeout=5000;
+      installSchema(this.db, () =>
+        this.db.exec(`PRAGMA busy_timeout=5000;
    CREATE TABLE IF NOT EXISTS agent_delegations (tenant_id TEXT NOT NULL,agent_id TEXT NOT NULL,run_id TEXT NOT NULL,grant_id TEXT NOT NULL,principal_id TEXT NOT NULL,permission_version TEXT NOT NULL,
      expires_at INTEGER NOT NULL,revision INTEGER NOT NULL,revoked INTEGER NOT NULL,PRIMARY KEY(tenant_id,agent_id,run_id,grant_id));
    CREATE TABLE IF NOT EXISTS agent_delegation_events (event_id INTEGER PRIMARY KEY,tenant_id TEXT NOT NULL,agent_id TEXT NOT NULL,run_id TEXT NOT NULL,grant_id TEXT NOT NULL,revision INTEGER NOT 
@@ -59,7 +60,8 @@ export class SqliteAgentDelegations {
    CREATE TRIGGER IF NOT EXISTS delegation_events_no_replace BEFORE INSERT ON agent_delegation_events WHEN NEW.event_id>0 AND EXISTS(SELECT 1 FROM agent_delegation_events WHERE event_id=NEW.event_id) 
      BEGIN SELECT RAISE(ABORT,'Delegation events are immutable'); END;
    CREATE TRIGGER IF NOT EXISTS delegation_events_no_update BEFORE UPDATE ON agent_delegation_events BEGIN SELECT RAISE(ABORT,'Delegation events are immutable'); END;
-   CREATE TRIGGER IF NOT EXISTS delegation_events_no_delete BEFORE DELETE ON agent_delegation_events BEGIN SELECT RAISE(ABORT,'Delegation events are immutable'); END;`);
+   CREATE TRIGGER IF NOT EXISTS delegation_events_no_delete BEFORE DELETE ON agent_delegation_events BEGIN SELECT RAISE(ABORT,'Delegation events are immutable'); END;`)
+      );
     } catch (error) {
       this.db.close();
       throw error;

@@ -4,7 +4,7 @@ import { insertAgentTraceParent, parseAgentTraceParent } from './agent-trace-con
 import { Temporal } from '@js-temporal/polyfill';
 import { createHash, randomUUID } from 'node:crypto';
 import { SqliteAgentRuns, resumeAgentRunWithTriggerInTransaction, type AgentRunScope } from './durable-runs.js';
-import { openDatabase } from '@app-mixer/shared';
+import { installSchema, openDatabase } from '@app-mixer/shared';
 import { isIdentifier, isNonNegativeInteger } from '../validation.js';
 import { AgentError } from '../errors.js';
 
@@ -250,7 +250,8 @@ export class SqliteAgentSchedules {
   constructor(path: string) {
     this.db = openDatabase(path);
     try {
-      this.db.exec(`PRAGMA busy_timeout=5000;
+      installSchema(this.db, () => {
+        this.db.exec(`PRAGMA busy_timeout=5000;
   CREATE TABLE IF NOT EXISTS agent_schedules (tenant_id TEXT NOT NULL,agent_id TEXT NOT NULL,schedule_id TEXT NOT NULL,revision INTEGER NOT NULL,generation INTEGER NOT NULL,next_at INTEGER NOT NULL,
     enabled INTEGER NOT NULL,config TEXT NOT NULL,PRIMARY KEY(tenant_id,agent_id,schedule_id));
   CREATE INDEX IF NOT EXISTS agent_schedules_due ON agent_schedules(tenant_id,agent_id,enabled,next_at,schedule_id);
@@ -263,9 +264,10 @@ export class SqliteAgentSchedules {
       immutable'); END;
   CREATE TRIGGER IF NOT EXISTS agent_schedule_events_no_update BEFORE UPDATE ON agent_schedule_events BEGIN SELECT RAISE(ABORT,'Schedule history is immutable'); END;
   CREATE TRIGGER IF NOT EXISTS agent_schedule_events_no_delete BEFORE DELETE ON agent_schedule_events BEGIN SELECT RAISE(ABORT,'Schedule history is immutable'); END;`);
-      for (const table of ['agent_runs', 'agent_trigger_inbox'])
-        if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)) throw Error('Trigger registry unavailable');
-      ensureTriggerReceiptSchema(this.db);
+        for (const table of ['agent_runs', 'agent_trigger_inbox'])
+          if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)) throw Error('Trigger registry unavailable');
+        ensureTriggerReceiptSchema(this.db);
+      });
     } catch (error) {
       this.db.close();
       throw error;

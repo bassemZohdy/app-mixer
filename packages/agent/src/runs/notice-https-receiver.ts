@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AgentNoticeMessage } from './agent-notice-delivery.js';
 import type { AgentRunScope } from './durable-runs.js';
-import { openDatabase, readJsonBody } from '@app-mixer/shared';
+import { installSchema, openDatabase, readJsonBody } from '@app-mixer/shared';
 import { isIdentifier, isNonNegativeInteger } from '../validation.js';
 import { limitServer, guard } from '../server-limits.js';
 
@@ -67,7 +67,8 @@ export class SqliteAgentNoticeReceiver {
     this.clock = options.clock ?? Date.now;
     this.db = openDatabase(path);
     try {
-      this.db.exec(`PRAGMA busy_timeout=5000;
+      installSchema(this.db, () =>
+        this.db.exec(`PRAGMA busy_timeout=5000;
    CREATE TABLE IF NOT EXISTS received_agent_notices (id INTEGER PRIMARY KEY AUTOINCREMENT,tenant_id TEXT NOT NULL,agent_id TEXT NOT NULL,delivery_key TEXT NOT NULL,sender_id TEXT NOT NULL,message 
      TEXT NOT NULL,received_at INTEGER NOT NULL,UNIQUE(tenant_id,agent_id,delivery_key));
    CREATE INDEX IF NOT EXISTS received_agent_notices_scope ON received_agent_notices(tenant_id,agent_id,id);
@@ -80,7 +81,8 @@ export class SqliteAgentNoticeReceiver {
    CREATE TRIGGER IF NOT EXISTS received_agent_notice_acks_no_update BEFORE UPDATE ON received_agent_notice_acks BEGIN SELECT RAISE(ABORT,'Notice acknowledgements are immutable'); END;
    CREATE TRIGGER IF NOT EXISTS received_agent_notice_acks_no_delete BEFORE DELETE ON received_agent_notice_acks BEGIN SELECT RAISE(ABORT,'Notice acknowledgements are immutable'); END;
    CREATE TRIGGER IF NOT EXISTS received_agent_notice_acks_no_replace BEFORE INSERT ON received_agent_notice_acks WHEN EXISTS(SELECT 1 FROM received_agent_notice_acks WHERE notice_id=NEW.notice_id) 
-     BEGIN SELECT RAISE(ABORT,'Notice acknowledgements are immutable'); END;`);
+     BEGIN SELECT RAISE(ABORT,'Notice acknowledgements are immutable'); END;`)
+      );
     } catch (error) {
       this.db.close();
       throw error;
