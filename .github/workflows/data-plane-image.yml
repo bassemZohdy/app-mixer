@@ -5,6 +5,10 @@ on:
     branches: [main]
   schedule:
     - cron: '37 5 * * 1'
+  # What the scan can find changes with these files, so a pull request that changes one is scanned before it is merged.
+  pull_request:
+    paths: [Dockerfile.data-plane, package-lock.json, 'packages/*/package.json', .github/workflows/data-plane-image.yml]
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to the same ref supersedes the running one.

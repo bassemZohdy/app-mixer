@@ -124,6 +124,23 @@ test('dependency updates are automated and production vulnerabilities fail CI', 
   assert.match(read('.github/workflows/ci.yml'), /run: npm audit --omit=dev/);
 });
 
+// FIX-056: the base image went without its fixes for weeks, because every update Dependabot proposed was a new Node major for only two of the three
+// Dockerfiles, which FIX-003 refuses, and no pull request was ever scanned.
+test('FIX-056 Dependabot can propose a base image update that passes: all Dockerfiles in one pull request, within the pinned Node major', () => {
+  const docker = read('.github/dependabot.yml')
+    .replaceAll('\r\n', '\n')
+    .split(/^ {2}- package-ecosystem: /m)
+    .find(section => section.startsWith('docker\n'));
+  const covered = /^ {4}directories: \[([^\]]+)\]$/m.exec(docker)?.[1].split(/,\s*/) ?? [];
+  const folders = files(root)
+    .filter(path => /(^|[/\\])Dockerfile(\.[\w-]+)?$/.test(path))
+    .map(path => '/' + relative(root, join(path, '..')).split(sep).join('/'));
+  assert.ok(folders.length >= 3, 'the Dockerfiles were found');
+  assert.deepEqual([...new Set(folders)].sort(), covered.sort(), 'every folder with a Dockerfile is covered');
+  assert.match(docker, /^ {4}groups:\n {6}[\w-]+:\n {8}patterns: \['\*'\]$/m, 'one pull request moves them together');
+  assert.match(docker, /^ {4}ignore:\n {6}- dependency-name: node\n {8}update-types: \['version-update:semver-major'\]$/m, 'a new Node major is not proposed');
+});
+
 // FIX-001: CONTRIBUTING.md must describe this branch, not another one.
 const guide = () => read('CONTRIBUTING.md').replaceAll('\r\n', '\n');
 test('FIX-001 every npm script CONTRIBUTING names exists in package.json', () => {
@@ -259,6 +276,10 @@ test('FEAT-018 the Data Plane image workflow builds, scans and inventories the i
   assert.match(workflow, /name: Scan the image for vulnerabilities\n\s+run: \S*trivy"? image --scanners vuln[^\n]*--exit-code 1/, 'a scan step that fails on findings');
   assert.match(workflow, /name: Produce an SBOM\n\s+run: \S*trivy"? image --format cyclonedx --output \S+sbom\.json/, 'an SBOM step');
   assert.match(workflow, /name: Upload the SBOM\n\s+uses: actions\/upload-artifact@[a-f0-9]{40}[^\n]*\n\s+with:\n\s+name: data-plane-sbom/, 'the SBOM is published as an artifact');
+  const paths = /^ {2}pull_request:\n {4}paths: \[([^\]]+)\]$/m.exec(workflow)?.[1] ?? '';
+  for (const path of ['Dockerfile.data-plane', 'package-lock.json', "'packages/*/package.json'", '.github/workflows/data-plane-image.yml'])
+    assert.ok(paths.split(/,\s*/).includes(path), 'FIX-056: a pull request that changes ' + path + ' is scanned before it is merged');
+  assert.match(workflow, /^ {2}workflow_dispatch:$/m, 'FIX-056: the scan can be run on request');
 });
 
 test('TASK-002.7.2 the Data Plane image installs only its workspaces, has a healthcheck and CI bounds its size', () => {
@@ -291,20 +312,18 @@ test('FEAT-018 the Data Plane runtime image carries none of the package managers
   }
 });
 
-test('FIX-054 the Data Plane runtime image upgrades libpam and libzstd1 before the image scan, and the docs say why the pinned base is not enough', () => {
-  // The pinned Node base had no patched libpam when the scan began refusing CVE-2025-6020, so the runtime stage upgrades just those packages.
+test('FIX-054 a system package the Data Plane runtime image upgrades by hand is explained in the docs, and nothing else is installed', () => {
+  // The Debian fixes come with the pinned base image. Upgrading one package by hand is for the time until the base carries its fix.
   const lines = read('Dockerfile.data-plane').replaceAll('\r\n', '\n').split('\n');
   const runtimeStage = lines.slice(lines.findLastIndex(line => /^FROM /.test(line))).join('\n');
-  const upgrade = /^RUN apt-get update && apt-get install -y --no-install-recommends --only-upgrade ([^\n&]*)&& rm -rf \/var\/lib\/apt\/lists\/\*$/m.exec(runtimeStage);
-  assert.ok(upgrade, 'the runtime stage upgrades packages and clears the apt lists');
-  for (const name of ['libpam0g', 'libpam-modules', 'libpam-modules-bin', 'libpam-runtime', 'libzstd1']) assert.ok(upgrade[1].split(/\s+/).includes(name), 'upgrades ' + name);
-  assert.ok(upgrade.index < runtimeStage.indexOf('USER '), 'the upgrade runs as root, before the unprivileged user');
-  assert.ok(upgrade.index < runtimeStage.search(/^RUN rm -rf \/usr\/local\/lib\/node_modules/m), 'the upgrade runs before the package managers are removed');
+  const installs = [...runtimeStage.matchAll(/apt-get install ([^\n&]*)/g)].map(match => match[1]);
   const image = read('docs/kubernetes-data-plane.md').split('## Image contents')[1]?.split('\n## ')[0] ?? '';
-  assert.match(image, /libpam/, 'the image contents section names the libpam upgrade');
-  assert.match(image, /CVE-2025-6020/);
-  assert.match(image, /libzstd1/, 'the image contents section names the libzstd1 upgrade');
-  assert.match(image, /CVE-2026-124851/);
+  assert.match(image, /the Debian fixes arrive with the pinned base image/);
+  for (const install of installs) {
+    assert.match(install, /--only-upgrade /, 'the runtime stage upgrades packages the base has and adds none: ' + install);
+    for (const name of install.split(/\s+/).filter(word => word && !word.startsWith('-'))) assert.ok(image.includes('`' + name + '`'), 'the image contents section explains ' + name);
+  }
+  if (installs.length > 0) assert.match(image, /CVE-\d{4}-\d+/, 'the image contents section names the advisory');
 });
 
 test('FIX-003 every Dockerfile builds from the same Node base image, newer than 22.13.0 and pinned by digest', () => {
