@@ -7,6 +7,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import './test-file-limit.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const testPackages = ['core', 'cli', 'web', 'native', 'agent'];
@@ -35,6 +36,8 @@ const files = testPackages.flatMap(name => {
 const directory = mkdtempSync(join(tmpdir(), 'app-mixer-coverage-'));
 const report = join(directory, 'coverage.lcov');
 const coverageFlags = [
+  '--import',
+  new URL('./test-file-limit.mjs', import.meta.url).href,
   '--test',
   '--experimental-test-coverage',
   // Node 22 counts the test files themselves; Node 24 does not. Excluding them keeps the figure the same on both.
