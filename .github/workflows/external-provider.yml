@@ -1,0 +1,60 @@
+name: External provider
+# Staged submissions and run recovery against a real provider on the internet, GitHub's REST API. One effect is one label in this
+# repository: the tests create about 40, all named app-mixer-…, and delete them again. The job's own token is the only credential.
+on:
+  pull_request:
+    paths:
+      - 'packages/core/src/staged-operations.ts'
+      - 'packages/core/test/staged-github-provider.test.mjs'
+      - 'packages/core/test/fixtures/github-provider.mjs'
+      - 'packages/agent/src/postgres/postgres-agent-runs.ts'
+      - 'packages/agent/src/postgres/postgres-run-supervisor.ts'
+      - 'packages/agent/src/webhooks/idempotency-contract.ts'
+      - 'packages/agent/test/postgres-run-github-provider.test.mjs'
+      - 'packages/agent/test/fixtures/run-node.mjs'
+      - '.github/workflows/external-provider.yml'
+  workflow_dispatch:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '7 5 * * 1'
+permissions:
+  contents: read
+jobs:
+  github-api:
+    # Pull requests from forks and from Dependabot get a token that cannot create labels.
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg16
+        env:
+          POSTGRES_USER: appmixer
+          POSTGRES_PASSWORD: test-only-password
+          POSTGRES_DB: appmixer_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Lost answers, lost requests and killed workers against the GitHub API
+        env:
+          APP_MIXER_TEST_GITHUB: '1'
+          APP_MIXER_TEST_POSTGRES_URL: postgresql://appmixer:test-only-password@127.0.0.1:5432/appmixer_test
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node --test --test-reporter=spec packages/core/test/staged-github-provider.test.mjs packages/agent/test/postgres-run-github-provider.test.mjs
