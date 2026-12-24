@@ -2,6 +2,7 @@ import { PostgresAgentRunLifecycleFoundation } from './postgres-run-lifecycle-fo
 import type { AgentRunScope, DurableAgentRun } from '../runs/durable-runs.js';
 import type { AgentDefinitionVersion } from '../persistent-definitions.js';
 import { isIdentifier } from '../validation.js';
+import { watchLease } from './lease-clock.js';
 
 type Outcome = 'succeeded' | 'failed' | 'stopped' | 'uncertain' | { status: 'approval_required'; actionId: string } | { status: 'delegation_expired'; grantId: string; revision: number };
 type Options = {
@@ -134,7 +135,8 @@ export class PostgresAgentWorkerFoundation {
       if ((await this.startup(signal => authorize(run!, signal), parent)) !== true) throw Error('Agent run forbidden');
       if (!matches(await this.startup(lookup, parent))) throw Error('Agent definition changed');
       await this.database(() => runs.assertExecutionStoresReady(), 'Shared run stores unavailable', parent);
-      const revision = run.revision;
+      const revision = run.revision,
+        claimed = performance.now();
       run = await this.database(
         signal => runs.claim(safe, runId, revision, workerId, leaseMs, definition.manifest.quotas.maxConcurrentRuns, definition.manifest.quotas.maxRunsPerDay, signal),
         'Shared claim outcome uncertain',
@@ -184,7 +186,9 @@ export class PostgresAgentWorkerFoundation {
           await assertLeaseAsync();
           const current = await runs.get(safe, runId);
           if (!current || current.leaseToken !== token || controller.signal.aborted) throw Error('Agent run lease unavailable');
+          const asked = performance.now();
           await runs.renew(safe, runId, current.revision, token, leaseMs);
+          clock.renewed(asked);
         } catch {
           lost = true;
           controller.abort();
@@ -196,6 +200,10 @@ export class PostgresAgentWorkerFoundation {
               pulsing = undefined;
             });
         }, pollMs),
+        clock = watchLease(claimed, leaseMs, () => {
+          lost = true;
+          controller.abort();
+        }),
         deadline = setTimeout(() => controller.abort(), definition.manifest.lifecycle.runTimeoutMs);
       let outcome: Outcome = 'uncertain',
         pendingLease = false;
@@ -253,6 +261,7 @@ export class PostgresAgentWorkerFoundation {
         outcome = 'uncertain';
       } finally {
         clearInterval(timer);
+        clock.stop();
         clearTimeout(deadline);
         parent?.removeEventListener('abort', stop);
         const pending = pulsing;

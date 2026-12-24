@@ -6,13 +6,16 @@ import { isDeepStrictEqual } from 'node:util';
 import pg from 'pg';
 import { PostgresAgentRuns, PostgresRunSupervisor } from '../../dist/index.js';
 import { githubProvider, settleMs } from '../../../core/test/fixtures/github-provider.mjs';
-const [url, schema, nodeId, effects, concurrency = '4'] = process.argv.slice(2),
+const [url, schema, nodeId, effects, concurrency = '4', timeoutMs] = process.argv.slice(2),
   scope = { tenantId: 'tenant', agentId: 'agent' };
-const pool = new pg.Pool({ connectionString: url, options: `-c search_path=${schema}`, max: 4 });
+// The pool settings and the transaction function recommended in docs/durable-agent-runs.md#database-connections, with one value for all four timeouts.
+const timeouts = timeoutMs && Object.fromEntries(['connectionTimeoutMillis', 'query_timeout', 'statement_timeout', 'idle_in_transaction_session_timeout'].map(name => [name, Number(timeoutMs)]));
+const pool = new pg.Pool({ connectionString: url, options: `-c search_path=${schema}`, max: 4, ...timeouts });
 pool.on('error', () => {}); // an idle connection lost to a database failover must not crash the node
 const transaction = async operation => {
   const client = await pool.connect(),
     swallow = () => {};
+  let broken;
   client.on('error', swallow);
   /* a connection lost between statements emits 'error' on the checked-out client; without a listener it would end the process */ try {
     await client.query('BEGIN');
@@ -20,11 +23,13 @@ const transaction = async operation => {
     await client.query('COMMIT');
     return result;
   } catch (error) {
-    await client.query('ROLLBACK').catch(() => {});
+    await client.query('ROLLBACK').catch(failure => {
+      broken = failure;
+    });
     throw error;
   } finally {
     client.off('error', swallow);
-    client.release();
+    client.release(broken); // a connection that cannot roll back is closed, not used again
   }
 };
 const localEffects = {
@@ -67,6 +72,7 @@ const supervisor = new PostgresRunSupervisor({
   maxConcurrent: Number(concurrency),
   limits: { maxConcurrentRuns: 100 },
   async execute({ run, journal, signal }) {
+    signal.addEventListener('abort', () => process.send({ type: 'aborted', runId: run.runId, reason: signal.reason.message, at: Date.now() }));
     for (const actionId of ['a1', 'a2', 'a3']) {
       signal.throwIfAborted();
       await journal.invoke(actionId, 'effect.apply', { runId: run.runId, actionId }, 3, (input, key) => provider.apply(input, key));
@@ -75,7 +81,7 @@ const supervisor = new PostgresRunSupervisor({
   },
   verify: request => provider.verify(request),
   onEvent(event) {
-    process.send({ ...event, type: event.type === 'settled' && event.status === 'succeeded' ? 'completed' : event.type });
+    process.send({ ...event, at: Date.now(), type: event.type === 'settled' && event.status === 'succeeded' ? 'completed' : event.type });
   },
   onError(error) {
     process.send({ type: 'error', message: String(error?.stack ?? error) });

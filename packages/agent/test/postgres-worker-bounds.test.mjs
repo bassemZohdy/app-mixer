@@ -33,7 +33,7 @@ test('shared worker bounds stalled startup, execution and renewal', { skip: !pro
     scope = { tenantId: 'tenant', agentId: 'agent' },
     config = { query: (sql, args) => pool.query(sql, args), transaction: transaction(pool) },
     definitions = new SqliteAgentDefinitions(':memory:');
-  let releaseAuth, releaseExecute, releaseRenew;
+  let releaseAuth, releaseExecute, releaseRenew, releaseSilent;
   try {
     await admin.query(`CREATE SCHEMA "${schema}"`);
     const triggers = new PostgresAgentTriggerFoundation(config),
@@ -174,10 +174,52 @@ test('shared worker bounds stalled startup, execution and renewal', { skip: !pro
       delayedRun
     ]);
     assert.equal((await runs.recoverExpired(scope, delayedRun, current.revision)).status, 'uncertain');
+    // FIX-063: when the database stops answering, the execution is stopped as soon as its lease has ended, not at the run timeout (1 second).
+    const silentGate = new Promise(resolve => (releaseSilent = resolve)),
+      silentRuns = new PostgresAgentRunLifecycleFoundation(config);
+    silentRuns.renew = () => silentGate;
+    let stoppedAfter;
+    const silentWorker = new PostgresAgentWorkerFoundation({
+      runs: silentRuns,
+      definitions,
+      workerId: 'silent',
+      leaseMs: 300,
+      pollMs: 50,
+      authorizeStart: () => true,
+      execute: (_run, context) => {
+        const started = performance.now();
+        return new Promise(resolve =>
+          context.signal.addEventListener('abort', () => {
+            stoppedAfter = performance.now() - started;
+            resolve('uncertain');
+          })
+        );
+      }
+    });
+    // With renewals that are answered, a run lasts longer than one lease.
+    const renewedWorker = new PostgresAgentWorkerFoundation({
+      runs,
+      definitions,
+      workerId: 'renewed',
+      leaseMs: 500,
+      pollMs: 100,
+      authorizeStart: () => true,
+      execute: (_run, context) =>
+        new Promise(resolve => {
+          setTimeout(() => resolve('succeeded'), 800);
+          context.signal.addEventListener('abort', () => resolve('uncertain'));
+        })
+    });
+    const [silentRun, renewedRun] = [await add('silent'), await add('renewed')],
+      renewed = renewedWorker.runOnce(scope, renewedRun);
+    await assert.rejects(silentWorker.runOnce(scope, silentRun), /lease renewal uncertain/);
+    assert.ok(stoppedAfter < 800, `stopped after ${stoppedAfter} ms`);
+    assert.equal((await renewed).status, 'succeeded');
   } finally {
     releaseAuth?.();
     releaseExecute?.();
     releaseRenew?.();
+    releaseSilent?.();
     definitions.close();
     await pool.end();
     await admin.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);

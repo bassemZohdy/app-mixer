@@ -82,6 +82,28 @@ test('shared journal fences dispatch and reconciles uncertain outcomes', { skip:
       /outcome uncertain/
     );
     assert.equal((await journal.get('uncertain')).status, 'uncertain');
+    // FIX-063: the database has recorded the action, but its answer arrives after the lease has ended (as when a partition heals), so nothing is sent.
+    const late = await triggers.enqueue(
+        scope,
+        { sourceId: 'manual', principalId: 'person', eventId: 'late', eventType: 'manual', payload: {} },
+        { definitionVersion: 1, maxAttempts: 3, deadline: Date.now() + 60000, maxPending: 10 }
+      ),
+      short = await runs.claim(scope, late.runId, 1, 'worker', 300, 10),
+      delayed = new PostgresAgentActionJournalFoundation({
+        ...config(a),
+        transaction: async operation => {
+          const value = await transaction(a)(operation);
+          await new Promise(resolve => setTimeout(resolve, 400));
+          return value;
+        },
+        scope,
+        runId: late.runId,
+        leaseToken: short.leaseToken
+      }),
+      before = calls;
+    await assert.rejects(delayed.invoke('late', 'send', {}, 3, send), error => error.message === 'Action outcome uncertain' && error.cause.message === 'Action lease unavailable');
+    assert.equal(calls, before);
+    assert.equal((await delayed.get('late')).status, 'dispatching', 'whoever recovers the run decides what happened');
     await assert.rejects(second.invoke('uncertain', 'send', { x: 1 }, 3, send), /requires reconciliation/);
     await a.query('UPDATE app_mixer_shared_runs SET lease_until=(extract(epoch from clock_timestamp())*1000)::bigint-1 WHERE tenant_id=$1 AND agent_id=$2 AND run_id=$3', [
       scope.tenantId,

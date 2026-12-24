@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { PostgresAgentRuns, PostgresAgentSchedules } from '../dist/index.js';
+import { partitionRelay } from './fixtures/partition-relay.mjs';
 
 const url = process.env.APP_MIXER_TEST_POSTGRES_URL,
   nodePath = fileURLToPath(new URL('./fixtures/run-node.mjs', import.meta.url));
@@ -492,3 +493,152 @@ test(
     }
   }
 );
+
+test('an action whose record is confirmed only after the lease has ended is not sent', { skip, timeout: 60000 }, async () => {
+  // The database has committed the record; its answer reaches the old node late, as after a partition that heals.
+  const db = await database('run_late_answer_');
+  try {
+    let delay = 0;
+    const late = new PostgresAgentRuns({
+        ...db.options,
+        transaction: async operation => {
+          const result = await db.options.transaction(operation);
+          await sleep(delay);
+          return result;
+        }
+      }),
+      runs = new PostgresAgentRuns(db.options),
+      sent = [];
+    await runs.initialize();
+    await runs.create(scope, 'run', { definitionVersion: 1, maxAttempts: 3, deadline: Date.now() + 600000 });
+    const lease = await runs.claim(scope, 'run', 1, 'old', 1000);
+    delay = 1500;
+    const outcome = late
+      .journal(scope, 'run', lease.leaseToken)
+      .invoke('a1', 'effect.apply', {}, 3, async () => sent.push('old'))
+      .then(
+        () => 'sent',
+        error => error.cause?.message ?? error.message
+      );
+    // The other node takes over as soon as the lease has ended: it finds that the action was not applied and performs it.
+    for (const deadline = Date.now() + 10000; !(await runs.expiredLeases(scope, 50, 0)).length; await sleep(20)) assert.ok(Date.now() < deadline, 'the lease ended');
+    const recovered = await runs.recoverExpired(scope, 'run', lease.revision),
+      recovery = runs.journal(scope, 'run', 'recovery');
+    await recovery.markUncertain('a1');
+    assert.equal(await recovery.reconcileWith('a1', async () => ({ outcome: sent.length ? 'unknown' : 'not_applied' })), 'not_applied');
+    const retried = await runs.reconcile(scope, 'run', recovered.revision, 'retry'),
+      next = await runs.claim(scope, 'run', retried.revision, 'new', 5000);
+    await runs.journal(scope, 'run', next.leaseToken).invoke('a1', 'effect.apply', {}, 3, async () => sent.push('new'));
+    assert.equal(await outcome, 'Action lease unavailable');
+    assert.deepEqual(sent, ['new'], 'the action took effect once');
+  } finally {
+    await db.close();
+  }
+});
+
+/** Two nodes on one registry. The database connections of node-a go through a relay that can fail like a network. */
+async function partitioned(prefix, body) {
+  const db = await database(prefix),
+    events = [],
+    applications = [],
+    effects = new Map(),
+    nodes = new Map(),
+    address = new URL(url),
+    relay = await partitionRelay(Number(address.port || 5432));
+  address.port = String(relay.port);
+  // The external system applies every request, without deduplication.
+  const server = createServer(async (request, response) => {
+    const key = decodeURIComponent(request.url.slice('/effects/'.length)),
+      json = (status, body) => response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+    if (request.method === 'GET') return effects.has(key) ? json(200, effects.get(key)) : json(404, {});
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    const effect = { applied: true, ...JSON.parse(body) };
+    applications.push({ key, node: request.headers['x-node'], ...effect });
+    effects.set(key, effect);
+    json(200, effect);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const runs = new PostgresAgentRuns(db.options),
+    until = async (condition, message) => {
+      for (const deadline = Date.now() + 40000; !(await condition()); await sleep(20)) assert.ok(Date.now() < deadline, message);
+    };
+  try {
+    await runs.initialize();
+    await body({
+      db,
+      relay,
+      until,
+      find: (nodeId, type) => events.find(event => event.nodeId === nodeId && event.type === type),
+      async start(nodeId, timeoutMs = '') {
+        const child = fork(nodePath, [nodeId === 'node-a' ? address.href : url, db.schema, nodeId, `http://127.0.0.1:${server.address().port}`, '1', timeoutMs], {
+          stdio: ['ignore', 'inherit', 'inherit', 'ipc']
+        });
+        nodes.set(nodeId, child);
+        child.on('message', message => events.push({ nodeId, ...message }));
+        await once(child, 'message');
+      },
+      async stop(nodeId) {
+        nodes.get(nodeId).send('stop');
+        await once(nodes.get(nodeId), 'exit');
+      },
+      async create(...ids) {
+        for (const runId of ids) await runs.create(scope, runId, { definitionVersion: 1, maxAttempts: 3, deadline: Date.now() + 600000 });
+      },
+      finished: (message, ...ids) => until(async () => (await Promise.all(ids.map(runId => runs.get(scope, runId)))).every(run => run.status === 'succeeded'), message),
+      once(count) {
+        assert.equal(applications.length, count);
+        assert.equal(new Set(applications.map(effect => effect.runId + '/' + effect.actionId)).size, count, 'every external effect happened once');
+      }
+    });
+  } finally {
+    for (const child of nodes.values()) if (child.exitCode === null) child.kill('SIGKILL');
+    relay.close();
+    server.close();
+    server.closeAllConnections();
+    await db.close();
+  }
+}
+
+test('a node cut off from the database stops with its lease, and what reaches it after the partition changes nothing', { skip, timeout: 120000 }, async t => {
+  await partitioned('run_partition_', async ({ db, relay, until, find, start, stop, create, finished, once }) => {
+    await create('run-1', 'run-2');
+    // The network fails when the database has just committed that node-a is about to send its first action, so node-a does not hear of it.
+    relay.partitionAfter((text, seen) => (seen.recorded ||= text.includes("SET status='dispatching'")) && text.includes('COMMIT'));
+    await start('node-a');
+    await until(() => relay.down, 'node-a recorded its first action');
+    const cut = Date.now();
+    await start('node-b');
+    await finished('node-b finished every run while node-a was cut off', 'run-1', 'run-2');
+    assert.equal((await db.pool.query('SELECT max(attempts) AS attempts FROM app_mixer_agent_actions')).rows[0].attempts, 2, 'the recorded action was repeated by node-b');
+    const stopped = find('node-a', 'aborted'),
+      takenOver = find('node-b', 'recovered');
+    assert.equal(stopped?.reason, 'Lease lost', 'node-a stopped without an answer from the database');
+    assert.ok(stopped.at < takenOver.at, 'before node-b took its run over');
+    // The answer arrives now, and node-a must not send the action. Alone again, it takes new work.
+    relay.heal();
+    await stop('node-b');
+    await create('run-3', 'run-4');
+    await finished('node-a works again after the partition', 'run-3', 'run-4');
+    once(12);
+    t.diagnostic(`node-a stopped ${stopped.at - cut} ms after it lost the database, ${takenOver.at - stopped.at} ms before node-b took its run over`);
+  });
+});
+
+test('a node cut off inside a transaction does not block the others, and works again although its old connections stay dead', { skip, timeout: 120000 }, async () => {
+  await partitioned('run_partition_lock_', async ({ relay, until, start, stop, create, finished, once }) => {
+    await create('run-1', 'run-2');
+    // node-a has just locked the row of its run. The server releases it because the session stays idle in a transaction for too long.
+    relay.partitionAfter(text => text.includes('SELECT status,lease_token') && text.includes('FOR UPDATE'));
+    await start('node-a', '1000');
+    await until(() => relay.down, 'node-a locked its run');
+    await start('node-b', '1000');
+    await finished('node-b finished every run while node-a was cut off', 'run-1', 'run-2');
+    relay.heal({ lost: true });
+    await stop('node-b');
+    await create('run-3', 'run-4');
+    await finished('node-a works again on new connections', 'run-3', 'run-4');
+    once(12);
+  });
+});

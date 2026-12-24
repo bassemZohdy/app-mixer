@@ -118,6 +118,68 @@ test('a settle that loses a race to a pause or cancel request is retried instead
   assert.deepEqual(errors, []);
 });
 
+/** One run whose execution lasts until its signal aborts, or `forMs`. */
+const executing = async (runs, leaseMs, forMs) => {
+  let reason;
+  const { s } = supervisor(runs, {
+      leaseMs,
+      execute: ({ signal }) =>
+        new Promise(resolve => {
+          const timer = setTimeout(() => resolve('succeeded'), forMs);
+          signal.addEventListener('abort', () => {
+            clearTimeout(timer);
+            reason = signal.reason.message;
+            resolve('uncertain');
+          });
+        })
+    }),
+    started = performance.now();
+  await s.runOnce();
+  while (s.executing) await delay(5);
+  return { reason, ms: performance.now() - started };
+};
+
+test('FIX-063 a run stops when its lease ends although the database gives no answer', async () => {
+  const runs = fakeRuns({ queued: ['r1'] });
+  runs.renew = () => new Promise(() => {});
+  const { reason, ms } = await executing(runs, 1200, 10000);
+  assert.equal(reason, 'Lease lost');
+  assert.ok(ms >= 1190 && ms < 3000, `stopped after ${ms} ms`);
+});
+
+test('FIX-063 a run outlives a database that fails for less than its lease, and stops with the lease when it fails for longer', async () => {
+  const failing = Error('connect ECONNREFUSED'),
+    build = failures => {
+      const runs = fakeRuns({ queued: ['r1'] }),
+        { renew, get } = runs;
+      let left = failures;
+      runs.renew = async (...args) => {
+        if (left > 0) throw failing;
+        return renew(...args);
+      };
+      runs.get = async (...args) => {
+        if (left-- > 0) throw failing;
+        return get(...args);
+      };
+      return runs;
+    };
+  const [short, long] = await Promise.all([executing(build(1), 1500, 2500), executing(build(100), 1500, 10000)]);
+  assert.equal(short.reason, undefined, 'the second renewal succeeded');
+  assert.equal(long.reason, 'Lease lost');
+  assert.ok(long.ms >= 1490 && long.ms < 4000, `stopped after ${long.ms} ms`);
+});
+
+test('FIX-063 a run stops at once when the database says that another worker holds it', async () => {
+  const runs = fakeRuns({ queued: ['r1'] });
+  runs.renew = async () => {
+    throw new AgentError('lost_race', 'Lease lost');
+  };
+  runs.get = async () => ({ runId: 'r1', revision: 9, status: 'running', leaseToken: 'other' });
+  const { reason, ms } = await executing(runs, 6000, 10000);
+  assert.equal(reason, 'Lease lost');
+  assert.ok(ms < 5000, `stopped after ${ms} ms`);
+});
+
 test('a run that stays uncertain only because of an open reservation is reported for review, not as an error on every pass', async () => {
   const runs = fakeRuns({ uncertain: ['run-1'], reconcileError: new Error('Action requires reconciliation') }),
     { s, events, errors } = supervisor(runs);

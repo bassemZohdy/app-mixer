@@ -8,6 +8,8 @@ script=$dir/run-supervisor.mjs
 runs=60
 k() { kubectl -n "$ns" "$@"; }
 kubectl get namespace "$ns" >/dev/null 2>&1 || kubectl create namespace "$ns"
+# A pod is refused until its namespace has the default service account, which Kubernetes adds a moment later.
+k wait --for=create serviceaccount/default --timeout=60s
 k apply -f "$dir/postgres.yaml" -f "$dir/run-supervisor.yaml"
 k wait --for=condition=Ready pod/agent-memory-postgres pod/agent-run-effects --timeout=180s
 ready=false
