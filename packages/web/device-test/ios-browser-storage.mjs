@@ -42,7 +42,7 @@ try {
     name: 'Safari on iOS',
     allowUnsupported: process.env.ALLOW_UNSUPPORTED === '1',
     open: url => simctl('openurl', device.udid, url),
-    // After about one boot in eight every openurl times out on the CI machines (NSPOSIXErrorDomain 60), until the simulator is booted again.
+    // After some boots on the CI machines every openurl times out (NSPOSIXErrorDomain 60) until the simulator is booted again.
     openTimedOut: error => /NSPOSIXErrorDomain, code=60\b/.test(String(error?.stderr)),
     restart: async () => {
       await shutdown();

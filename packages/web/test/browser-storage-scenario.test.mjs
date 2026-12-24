@@ -49,7 +49,7 @@ test('FIX-057 the phone storage scenario opens a blank page until the browser as
   assert.deepEqual(await scenario(opening), { result: 'passed', opened: 'blank blank blank page blank blank page blank page blank page' });
 });
 
-test('FIX-057 a device on which the open command gives up twice in a row is restarted', async () => {
+test('FIX-057 a device on which the open command gives up is restarted until the browser answers', async () => {
   let restarts = 0;
   const opening = async (_attempt, load) => {
     if (restarts < 2) throw Error('timed out');
@@ -58,7 +58,7 @@ test('FIX-057 a device on which the open command gives up twice in a row is rest
   const restart = async () => {
     restarts++;
   };
-  assert.deepEqual(await scenario(opening, { restart, openLimitMs: 5000 }), { result: 'passed', opened: 'blank blank blank blank blank page blank page blank page blank page' });
+  assert.deepEqual(await scenario(opening, { restart, openLimitMs: 5000 }), { result: 'passed', opened: 'blank blank blank page blank page blank page blank page' });
   assert.equal(restarts, 2);
 });
 

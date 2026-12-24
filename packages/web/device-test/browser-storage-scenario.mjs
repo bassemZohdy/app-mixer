@@ -21,7 +21,7 @@ export async function runBrowserStorageScenario({
   open,
   openTimedOut,
   restart,
-  openLimitMs = 600000,
+  openLimitMs = 1200000,
   kill,
   clearData,
   diagnostics,
@@ -44,7 +44,7 @@ export async function runBrowserStorageScenario({
   const startBrowser = async label => {
     const started = Date.now(),
       { blanks } = fixture;
-    for (let attempt = 1, timeouts = 0; ; attempt++) {
+    for (let attempt = 1; ; attempt++) {
       const timedOut = await gaveUp(new URL('/blank.html', url).href),
         answered = await until(() => fixture.blanks > blanks, settleMs),
         seconds = Math.round((Date.now() - started) / 1000);
@@ -57,11 +57,9 @@ export async function runBrowserStorageScenario({
       }
       if (Date.now() - started >= openLimitMs) throw Error(`${label}: ${name} did not open a page within ${seconds} s`);
       // A device that answers slowly is worth waiting for. One on which the command gives up keeps doing so until it is restarted; its storage survives that.
-      timeouts = timedOut ? timeouts + 1 : 0;
-      if (timeouts === 2 && restart) {
+      if (timedOut && restart) {
         console.log(`${label}: restarting the device`);
         await restart();
-        timeouts = 0;
       }
     }
   };
