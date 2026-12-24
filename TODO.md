@@ -17,11 +17,6 @@
   - Links: Ref: docs/plans/evidence-lane.md#task-025 · Lane: evidence
   - State: next: measure in production
 
-- [ ] **TASK-026** · P2 · mid · Close the internal data provider and staged transaction evidence gaps (legacy P2-03)
-  - Done when: every Still-to-prove box of P2-03 in docs/acceptance-checklists.md is checked with attached evidence; `node --test packages/cli/test/process-files.test.mjs`
-  - Links: Ref: docs/plans/evidence-lane.md#task-026 · Lane: evidence
-  - State: next: the provider sandbox
-
 - [ ] **TASK-027** · P2 · mid · Close the offline-first queue evidence gaps (legacy P2-04)
   - Done when: every Still-to-prove box of P2-04 in docs/acceptance-checklists.md is checked with attached evidence; `node --test packages/cli/test/process-files.test.mjs`
   - Links: Ref: docs/plans/evidence-lane.md#task-027 · Lane: evidence
@@ -50,7 +45,7 @@
 - [ ] **TASK-032** · P2 · mid · Close the action intent and outcome journal evidence gaps (legacy P2-09)
   - Done when: every Still-to-prove box of P2-09 in docs/acceptance-checklists.md is checked with attached evidence; `node --test packages/cli/test/process-files.test.mjs`
   - Links: Ref: docs/plans/evidence-lane.md#task-032 · Lane: evidence
-  - State: next: the provider conformance runs
+  - State: next: the owner names the providers the agents may call
 
 - [ ] **TASK-033** · P2 · mid · Close the configurable memory adapter evidence gaps (legacy P2-10)
   - Done when: every Still-to-prove box of P2-10 in docs/acceptance-checklists.md is checked with attached evidence; `node --test packages/cli/test/process-files.test.mjs`

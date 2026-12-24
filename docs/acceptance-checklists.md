@@ -25,7 +25,7 @@ Evidence means a dated record that a reviewer can re-check: a CI run URL, a comm
 - **Verified locally:** SQLite provider, per-record authorization, staged submission that never auto-retries a possibly applied effect, process-kill recovery, JSON Schema validation and forms.
 - **Still to prove:**
   - [x] Broader JSON Schema-driven forms for the schema features the form editor still rejects. Every keyword the editor rejected is listed with a decision in [business-data.md](business-data.md#keywords-the-form-editor-rejects), each rejected status established on 2026-11-26 by configuring the preview and the runtime editor with the keyword in turn: the two decided as implement, `default` (prefills a new record and a new array item, never a loaded record) and `readOnly` (a disabled control that preserves the loaded value and does not block a new record), were built the same day, bounded by `packages/core/test/data-editor-preview.test.mjs` and exercised end to end in `packages/cli/test/schema-record-editor.test.mjs` in the default suite; every other keyword is kept as a rejection with the reason recorded (TASK-043).
-  - [ ] Verification of staged outcomes against at least one real external provider, including an ambiguous timeout.
+  - [x] Verification of staged outcomes against at least one real external provider, including an ambiguous timeout. On 2026-12-24 staged orders were submitted to GitHub's REST API over the internet. An order whose answer was lost was reconciled as applied, one whose request was lost as not applied once GitHub's own time limit had passed, and its resubmission, whose answer was lost again, as applied: three orders, four attempts, one effect each (run and transcript: [agent-action-journal.md](agent-action-journal.md#ambiguous-outcomes-at-an-external-provider)). The effect is a label in this repository, and a relay beside the client loses the traffic.
 - **Evidence:** the list of unsupported keywords with the decision for each, and a provider sandbox transcript showing an ambiguous result reconciled without a duplicate effect.
 
 ### P2-04 Offline-first queue
@@ -59,7 +59,7 @@ Evidence means a dated record that a reviewer can re-check: a CI run URL, a comm
 - **Still to prove:**
   - [ ] Production scheduling of workers.
   - [x] A shared (non-SQLite) run registry. `PostgresAgentRuns` keeps the SQLite registry's lifecycle, limits and lease fencing on PostgreSQL, and `PostgresRunSupervisor` schedules workers on it: two nodes recover the runs of a killed node exactly once with no duplicated external effect, and claims, lease fencing and recovery around a commit are tested on the shared store ([durable-agent-runs.md](durable-agent-runs.md#scheduling-workers-on-the-shared-registry); `postgres-run-nodes.test.mjs`, `postgres-run-lifecycle-foundation.test.mjs`).
-  - [ ] Safe replay of external effects after recovery against a real provider.
+  - [x] Safe replay of external effects after recovery against a real provider. On 2026-12-24 two workers were killed in the middle of a request to GitHub's REST API, one after GitHub had applied the effect and one whose request never arrived. Two other workers reconciled both and finished all three runs, and GitHub held one label for each of the nine actions (run and transcript: [agent-action-journal.md](agent-action-journal.md#ambiguous-outcomes-at-an-external-provider)).
   - [ ] Production coordination between nodes, including node failure.
 - **Evidence:** a node-failure test report showing runs recovered exactly once and no duplicated external effect.
 
@@ -75,7 +75,7 @@ Evidence means a dated record that a reviewer can re-check: a CI run URL, a comm
 - **Verified locally:** lease-fenced journal with stable keys, explicit reconciliation, recovery workers, evidence records, process-kill and cross-process race tests, idempotency conformance helper.
 - **Still to prove:**
   - [ ] Production scheduling of the recovery worker.
-  - [ ] Provider-specific verification for each provider the agents may call.
+  - [ ] Provider-specific verification for each provider the agents may call. GitHub's REST API has had its conformance run and a recovery from a real ambiguous timeout ([agent-action-journal.md](agent-action-journal.md#ambiguous-outcomes-at-an-external-provider)). The owner still has to name the providers the agents may call, and each needs an account or a sandbox.
   - [ ] Production storage and verification against real providers.
 - **Evidence:** a provider conformance run (using the idempotency contract helper) per provider, and a recovery transcript from a real ambiguous failure.
 

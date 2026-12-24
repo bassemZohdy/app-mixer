@@ -12,11 +12,6 @@ Detail moved out of `TODO.md` so each task stays within the 4-line schema. Each 
 - Checked with evidence: the full SDK integration with a third-party package built outside the repository (third-party-extension.test.mjs, ported from the hardening branch on 2026-11-26; 1 of 2 boxes)
 - Blocked on: the production environment; revocation latency under load and the behaviour during a database outage are measured locally and in CI (two nodes, 32 concurrent checks, the failover drill; postgres-extension-approval-operations.test.mjs), the box needs the same measurement in production
 
-## TASK-026
-
-- In repo: done: TASK-043 (every rejected JSON Schema keyword with a decision in docs/business-data.md#keywords-the-form-editor-rejects, and `default` and `readOnly` built and tested; the P2-03 box is checked)
-- Blocked on: a provider sandbox; staged outcomes against a real external provider, including an ambiguous timeout reconciled without a duplicate effect
-
 ## TASK-027
 
 - Checked with evidence: the migration of clients older than the IndexedDB version fence (offline-legacy-clients.test.mjs)
@@ -35,8 +30,8 @@ Detail moved out of `TODO.md` so each task stays within the 4-line schema. Each 
 
 ## TASK-030
 
-- Checked with evidence: the shared PostgreSQL run registry (postgres-run-nodes.test.mjs, postgres-run-lifecycle-foundation.test.mjs)
-- Blocked on: production scheduling of workers and coordination between nodes including node failure; a provider account for the safe replay of external effects after recovery
+- Checked with evidence: the shared PostgreSQL run registry (postgres-run-nodes.test.mjs, postgres-run-lifecycle-foundation.test.mjs) and the safe replay of external effects (postgres-run-github-provider.test.mjs against GitHub's REST API, 2026-12-24)
+- Blocked on: production scheduling of workers and coordination between nodes including node failure
 
 ## TASK-031
 
@@ -45,7 +40,8 @@ Detail moved out of `TODO.md` so each task stays within the 4-line schema. Each 
 
 ## TASK-032
 
-- Blocked on: production scheduling of the recovery worker and production storage; provider accounts for the conformance run of each provider the agents may call
+- In repo: done: GitHub's REST API passed the conformance run and a recovery from a real ambiguous timeout on 2026-12-24 (docs/agent-action-journal.md#ambiguous-outcomes-at-an-external-provider)
+- Blocked on: production scheduling of the recovery worker and production storage; the owner's list of the providers the agents may call, and an account or a sandbox for the conformance run of each
 
 ## TASK-033
 
