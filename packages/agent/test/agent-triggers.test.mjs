@@ -2495,8 +2495,14 @@ test('Paddle webhook rejects ambiguous signatures and invalid event envelopes', 
     ['Paddle-Signature', 'ts=1700000000;h1=bad']
   ])
     assert.equal(adapter.authenticateRaw({ rawHeaders: headers }, body), undefined);
-  for (const invalid of ['{}', '{"event_id":"bad","event_type":"x","notification_id":"ntf_1","data":{}}', '{"event_id":"evt_1","event_type":"x","notification_id":"bad","data":{}}'])
-    assert.throws(() => adapter.mapAuthenticatedBody(Buffer.from(invalid)), /Invalid/);
+  for (const [event_id, notification_id] of [
+    ['bad', 'ntf_1'],
+    ['evt_1', 'bad'],
+    // Made up by Paddle's webhook simulator.
+    ['ntfsimevt_01j5ejd6h0fsvgyvkfemr2ha19', 'ntfsimntf_01j5ejd6h0fsvgyvkfemr2ha19']
+  ])
+    assert.throws(() => adapter.mapAuthenticatedBody(Buffer.from(JSON.stringify({ event_id, event_type: 'x', notification_id, data: {} }))), /Invalid/);
+  assert.throws(() => adapter.mapAuthenticatedBody(Buffer.from('{}')), /Invalid/);
   assert.throws(() => adapter.mapAuthenticatedBody(Buffer.from([0xff])));
 });
 

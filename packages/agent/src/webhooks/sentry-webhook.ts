@@ -13,6 +13,24 @@ const decode = (body: Buffer): Record<string, unknown> => {
   if (!object(value)) throw Error('Invalid Sentry webhook payload');
   return value;
 };
+const names = ['issue', 'error', 'comment', 'installation', 'metric_alert'],
+  // Keys that stand for a resource of another name. An activity alert, for example, has an `issue` as well.
+  marks = new Map([
+    ['triggered_rule', 'event_alert'],
+    ['activity', 'activity_alert'],
+    ['run_id', 'seer'],
+    ['buildId', 'preprod_artifact']
+  ]);
+/**
+ * What an event is about. Sentry names it only in the Sentry-Hook-Resource header, which is not signed, so it is told from the keys of the
+ * signed `data`: a mark, or else the name of a resource, which other keys may accompany (an issue its `assignee`), or else the only key.
+ */
+const resourceOf = (data: Record<string, unknown>): string | undefined => {
+  const keys = Object.keys(data),
+    marked = keys.filter(key => marks.has(key)),
+    found = marked.length ? marked : keys.length === 1 ? keys : keys.filter(key => names.includes(key));
+  return found.length === 1 ? (marks.get(found[0]!) ?? found[0]) : undefined;
+};
 
 /** One Sentry integration installation. The signature covers only the body, so the installation is pinned from the signed payload. */
 export function createSentryWebhookAdapter(options: SentryWebhookOptions) {
@@ -59,12 +77,9 @@ export function createSentryWebhookAdapter(options: SentryWebhookOptions) {
     },
     mapAuthenticatedBody(body: Buffer): AgentEventRequest {
       const payload = decode(body),
-        data = payload.data;
-      // The resource name comes from the signed data object (for example `issue`), never from the unsigned Sentry-Hook-Resource header.
-      const resources = object(data) ? Object.keys(data) : [];
-      if (typeof payload.action !== 'string' || !/^[a-z_]{1,32}$/.test(payload.action) || resources.length !== 1 || !/^[a-z_]{1,32}$/.test(resources[0]!))
-        throw Error('Invalid Sentry webhook payload');
-      return { agentId, eventType: `sentry.${resources[0]!}.${payload.action}`, eventId: 'sha256:' + createHash('sha256').update(body).digest('hex'), payload };
+        resource = object(payload.data) ? resourceOf(payload.data) : undefined;
+      if (typeof payload.action !== 'string' || !/^[a-z_]{1,32}$/.test(payload.action) || resource === undefined || !/^[a-z_]{1,32}$/.test(resource)) throw Error('Invalid Sentry webhook payload');
+      return { agentId, eventType: `sentry.${resource}.${payload.action}`, eventId: 'sha256:' + createHash('sha256').update(body).digest('hex'), payload };
     }
   };
 }

@@ -82,6 +82,11 @@ test('PagerDuty webhook verifies any listed signature, rotation and deduplicates
   }
 });
 
+test('FIX-065 PagerDuty event IDs may be UUIDs, as in the example of its documentation, or letters and digits, as in events it has sent', () => {
+  const adapter = createPagerDutyWebhookAdapter(base);
+  for (const id of ['5ac64822-4adc-4fda-ade0-410becf0de4f', '01DDZJG3TC199M1GJQ7LO67JYS']) assert.equal(adapter.mapAuthenticatedBody(Buffer.from(body({ id }))).eventId, 'pagerduty:' + id);
+});
+
 test('PagerDuty webhook adapter rejects invalid configuration and payloads', () => {
   for (const bad of [
     { ...base, secret: 'short' },
