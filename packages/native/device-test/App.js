@@ -3,6 +3,7 @@ import nacl from 'tweetnacl';
 import signedFixture from './signed-plan.json';
 import { SafeAreaView, Text, TextInput, View, Pressable, Platform } from 'react-native';
 import { APP_MIXER_CATALOG, createReactNativeA2UIComponent, NativeComponentRegistry } from './app-mixer';
+import Checks from './Checks';
 
 // Test-only verifier and fixture; production hosts need independent key management and verification policy.
 const decode64 = value => {
@@ -177,6 +178,7 @@ export default function App() {
   const [rejection, setRejection] = useState('');
   const [phase, setPhase] = useState(0);
   const [layout, setLayout] = useState(false);
+  const [checks, setChecks] = useState(false);
   const [identity, setIdentity] = useState(false);
   const [multiline, setMultiline] = useState(false);
   const [repeated, setRepeated] = useState(false);
@@ -251,6 +253,12 @@ export default function App() {
     incrementalLtrReceive?.({ version: 'v0.9.1', updateComponents: { surfaceId: 'incremental-ltr', components: [{ id: 'middle', component: 'Text', text: 'LTR Middle' }] } });
     incrementalRtlReceive?.({ version: 'v0.9.1', updateComponents: { surfaceId: 'incremental-rtl', components: [{ id: 'middle', component: 'Text', text: 'RTL Middle' }] } });
   };
+  if (checks)
+    return (
+      <SafeAreaView style={{ paddingTop: Platform.OS === 'android' ? 32 : 0 }}>
+        <Checks />
+      </SafeAreaView>
+    );
   if (incremental)
     return (
       <SafeAreaView style={{ paddingTop: Platform.OS === 'android' ? 32 : 0 }}>
@@ -353,6 +361,9 @@ export default function App() {
         </Pressable>
         <Pressable accessibilityRole="button" style={{ padding: 8 }} onPress={reject}>
           <Text>Reject invalid</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" style={{ padding: 8 }} onPress={() => setChecks(true)}>
+          <Text>More checks</Text>
         </Pressable>
       </View>
       <Renderer subscribe={subscribe} onError={onError} onAction={result === 'Waiting' ? onAction : undefined} />

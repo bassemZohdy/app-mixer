@@ -4,6 +4,8 @@ import {View, Text, TextInput, Pressable, Platform} from 'react-native-web';
 import {createReactNativeA2UIComponent, APP_MIXER_CATALOG} from '../../packages/native/dist/index.js';
 import {A2UIRenderer} from '../../packages/web/dist/index.js';
 import missingChildFixture from '../../adapters/flutter/assets/incremental-missing-child.json' with {type:'json'};
+import reference from '../../adapters/flutter/test/fixtures/dimensions.json' with {type:'json'};
+import {compareLayouts} from '../../packages/native/device-test/layout-parity.js';
 
 const Renderer=createReactNativeA2UIComponent(React,{View,Text,TextInput,Pressable,Platform});
 const labels=['A long column label that needs to wrap','A long card label that needs to wrap','A long nested row label that needs to wrap'];
@@ -52,8 +54,34 @@ try {
     const web=new A2UIRenderer(webHost);messages.forEach(message=>web.apply(message));
     missingComparisons.push({direction,mode,nativeHost,webHost,sendNative:message=>{if(!nativeReceive)throw Error('Native layout subscription is not ready');nativeReceive(message);},web,resolve:missingChildFixture.resolve});
   }
+  // The shared layouts in the font of the reference, which has square characters, and a form whose fields and bar have no such reference.
+  let fontsReady=false;
+  Promise.all(Object.entries(reference.fonts).map(async([weight,data])=>document.fonts.add(await new FontFace('Box',Uint8Array.from(atob(data),char=>char.charCodeAt(0)),{weight}).load()))).then(()=>{fontsReady=true;},fail);
+  const BoxText=({style,...props})=>React.createElement(Text,{...props,style:[style,{fontFamily:'Box',lineHeight:style.fontSize*1.5}]}),BoxRenderer=createReactNativeA2UIComponent(React,{View,Text:BoxText,Platform});
+  const show=(renderer,components,width,direction='ltr')=>{
+    const host=document.createElement('div');host.style.width=`${width}px`;host.dir=direction;document.body.append(host);
+    const subscribe=receive=>{receive({version:'v0.9.1',createSurface:{surfaceId:'main',catalogId:APP_MIXER_CATALOG}});receive({version:'v0.9.1',updateDataModel:{surfaceId:'main',value:{code:'typed '.repeat(20),done:0.25}}});receive({version:'v0.9.1',updateComponents:{surfaceId:'main',components}});};
+    createRoot(host).render(React.createElement(renderer,{subscribe,onError:fail}));
+    return ()=>{const bounds=host.getBoundingClientRect();return Object.fromEntries([...host.querySelectorAll('[data-testid]')].map(node=>{const rect=node.getBoundingClientRect();return [node.dataset.testid,[rect.left-bounds.left,rect.top-bounds.top,rect.width,rect.height]];}));};
+  };
+  const layouts=reference.cases.map(({name,components,direction})=>[name,show(BoxRenderer,components,reference.width,direction)]);
+  const form=show(Renderer,[
+    {id:'root',component:'Column',children:['fields','upload','centre']},
+    {id:'fields',component:'Row',children:['order','number']},{id:'order',component:'Text',text:'Order'},{id:'number',component:'TextField',label:'Order number',value:{path:'/code'}},
+    {id:'upload',component:'Row',children:['photo','bar']},{id:'photo',component:'Text',text:'Photo'},{id:'bar',component:'Progress',label:'Upload',value:{path:'/done'},max:1},
+    {id:'centre',component:'Column',align:'center',children:['code']},{id:'code',component:'TextField',label:'Code',value:{path:'/code'}}
+  ],300);
+  const checkShared=()=>{
+    const {summary,problems}=compareLayouts(reference,Object.fromEntries(layouts.map(([name,measure])=>[name,measure()])),'web');if(problems.length)throw Error(`${summary}\n${problems.join('\n')}`);
+    const {order,number,photo,bar,code}=form();
+    for(const [label,control] of [[order,number],[photo,bar]])if(Math.abs(control[0]-label[2])>1||Math.abs(control[0]+control[2]-300)>1||control[2]<160)throw Error(`A field or bar does not take the room beside its label: ${JSON.stringify({label,control})}`);
+    if(Math.abs(code[0]-70)>1||Math.abs(code[2]-160)>1)throw Error(`A centered field is not 160 pixels wide: ${JSON.stringify(code)}`);
+    const announced=['min','max','now'].map(name=>document.querySelector('[role=progressbar]').getAttribute(`aria-value${name}`)).join(' ');if(announced!=='0 100 25')throw Error(`The progress bar announces ${announced}`);
+  };
   const check=()=>{
     try {
+      if(!fontsReady||layouts.some(([,measure])=>!Object.keys(measure()).length)||!form().code){requestAnimationFrame(check);return;}
+      checkShared();
       const host=document.getElementById('host'), bounds=host.getBoundingClientRect();
       const texts=labels.map(label=>[...host.querySelectorAll('*')].find(element=>element.childElementCount===0&&element.textContent===label));
       if(texts.some(text=>!text)){requestAnimationFrame(check);return;}

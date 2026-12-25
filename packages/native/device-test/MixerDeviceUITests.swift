@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 final class MixerDeviceUITests: XCTestCase {
@@ -165,6 +166,95 @@ final class MixerDeviceUITests: XCTestCase {
       XCTAssertEqual(ordered[2].maxX - host.frame.maxX, -remaining / 6, accuracy: 3, "\(prefix) resolved outer spacing")
       XCTAssertEqual(ordered[1].minX - ordered[0].maxX, remaining / 3, accuracy: 3, "\(prefix) resolved first gap")
       XCTAssertEqual(ordered[2].minX - ordered[1].maxX, remaining / 3, accuracy: 3, "\(prefix) resolved second gap")
+    }
+  }
+
+  /// The screen behind "More checks": the shared layouts, then a form in both orientations, after the background and with a large system font.
+  func testSharedLayoutsAndForm() {
+    let app = XCUIApplication()
+    openChecks(app)
+    let portrait = places(app, landscape: false)
+    checkForm(portrait)
+    let oneLine = portrait["line"]!.height
+    XCTAssertGreaterThan(portrait["message"]!.height, 1.9 * oneLine, "The long text should wrap")
+    let bar = app.descendants(matching: .any).matching(identifier: "bar").firstMatch
+    XCTAssertEqual(bar.label, "Upload")
+    XCTAssertEqual(bar.value as? String, "25%", "The progress bar should announce a quarter")
+    let typed = "A" + String(repeating: "1234567890", count: 4)
+    let code = app.textFields["Code"]
+    code.tap()
+    code.typeText(typed)
+    XCTAssertEqual(code.value as? String, typed)
+    XCTAssertEqual(places(app, landscape: false), portrait, "Typing should not move the layout")
+    app.buttons["Send"].tap()
+    let checkState = { (moment: String) in
+      XCTAssertTrue(app.staticTexts["Sent \(typed)"].waitForExistence(timeout: 10), "The result of the action is missing \(moment)")
+      XCTAssertEqual(code.value as? String, typed, "The typed text is missing \(moment)")
+    }
+    checkState("after the action")
+    XCUIDevice.shared.orientation = .landscapeLeft
+    checkForm(places(app, landscape: true))
+    checkState("after turning the device")
+    XCUIDevice.shared.orientation = .portrait
+    XCTAssertEqual(places(app, landscape: false), portrait, "Turning the device back should restore the layout")
+    report("Form in both orientations passed")
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 20) || app.state == .runningBackgroundSuspended, "The app should be in the background")
+    app.activate()
+    checkState("after the background")
+    report("Return from the background passed")
+    app.terminate()
+    app.launchArguments = ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraLarge.rawValue]
+    openChecks(app)
+    let large = places(app, landscape: false)
+    checkForm(large)
+    XCTAssertGreaterThan(large["line"]!.height, 1.3 * oneLine, "The system font size should have an effect")
+    report("Form with a very large system font passed")
+  }
+
+  private func report(_ message: String) {
+    XCTContext.runActivity(named: message) { _ in }
+  }
+
+  private func openChecks(_ app: XCUIApplication) {
+    app.launch()
+    let more = app.buttons["More checks"]
+    XCTAssertTrue(more.waitForExistence(timeout: 30))
+    more.tap()
+    let parity = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'layout parity: '")).firstMatch
+    XCTAssertTrue(parity.waitForExistence(timeout: 30), "The shared layouts should be compared")
+    let failures = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'FAIL'")).allElementsBoundByIndex.map(\.label)
+    XCTAssertEqual(failures, [], failures.joined(separator: "\n"))
+    report(parity.label)
+  }
+
+  /// The places of the form's components, once the screen has turned and the places no longer change.
+  private func places(_ app: XCUIApplication, landscape: Bool) -> [String: CGRect] {
+    let names = ["form-host", "line", "label", "message", "order", "number", "photo", "bar", "code", "send"]
+    var last: [String: CGRect] = [:]
+    for _ in 0..<40 {
+      let frames = Dictionary(uniqueKeysWithValues: names.map { ($0, app.descendants(matching: .any).matching(identifier: $0).firstMatch.frame) })
+      if frames == last && (frames["form-host"]!.width > 500) == landscape { return frames }
+      last = frames
+      Thread.sleep(forTimeInterval: 0.5)
+    }
+    XCTFail("The form did not settle in \(landscape ? "landscape" : "portrait"): \(last)")
+    return last
+  }
+
+  private func checkForm(_ places: [String: CGRect]) {
+    let host = places["form-host"]!
+    for (label, beside) in [("label", "message"), ("order", "number"), ("photo", "bar")] {
+      XCTAssertEqual(places[label]!.height, places["line"]!.height, accuracy: 1, "\(label) should stay on one line")
+      XCTAssertEqual(places[beside]!.minX, places[label]!.maxX, accuracy: 1, "\(beside) should start beside \(label)")
+      XCTAssertLessThanOrEqual(places[beside]!.maxX, host.maxX + 1, "\(beside) should not be wider than the screen")
+    }
+    for control in ["number", "bar"] {
+      XCTAssertEqual(places[control]!.maxX, host.maxX, accuracy: 1, "\(control) should take the room that is left")
+    }
+    XCTAssertEqual(places["code"]!.width, 160, accuracy: 1, "Width of a centered field")
+    for name in ["code", "send"] {
+      XCTAssertEqual(places[name]!.midX, host.midX, accuracy: 1, "\(name) should be centered")
     }
   }
 }

@@ -506,6 +506,38 @@ export type NativeA2UIProps = {
   // neutral Progress defaults. */
   variantStyles?: { Button?: Record<string, unknown>; TextField?: Record<string, unknown>; Progress?: { track?: Record<string, unknown>; fill?: Record<string, unknown> } } | undefined;
 };
+/** Estimated widths of a component in pixels, at the default text size. Only their relation counts, so a larger text size changes little. */
+type Widths = {
+  /** Without any line break. */
+  natural: number;
+  /** Of its longest word, which breaks in less. */
+  least: number;
+  /** What the text fields and progress bars in it ask for, or 0 without any. */
+  controls: number;
+};
+/** The place of a component: `sized` when its parent decides its width. */
+type Place = { inButton: boolean; sized: boolean; style?: Record<string, unknown> };
+const controlWidth = 160;
+// Yoga counts a text at most as wide as its row. How wide that is, is not known when the styles are made, so this stands for a narrow row.
+const rowWidth = 240;
+// A line can break at white space, after a hyphen that no digit follows, and anywhere in a script that is written without spaces.
+const lineBreak = new RegExp(
+  '[\\t-\\r \\u00ad\\u1680\\u2000-\\u2006\\u2008-\\u200b\\u2010\\u2012-\\u2014\\u2028\\u2029\\u205f' +
+    '\\u0e00-\\u0eff\\u1000-\\u109f\\u1780-\\u17ff\\u2e80-\\ua4cf\\uac00-\\ud7ff\\uf900-\\ufaff\\uff00-\\uffef]|-(?!\\d|$)'
+);
+const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
+const largest = (values: number[]) => values.reduce((most, value) => Math.max(most, value), 0);
+/** Roughly how wide a text is in the system fonts of Android and iOS, as a multiple of its font size. */
+const letters = (text: string) =>
+  sum(Array.from(text, letter => ("fijlrtI.,:;'|!()[]{}/ -".includes(letter) ? 0.28 : 'mwMW@%'.includes(letter) ? 0.86 : letter > '\u1100' ? 1 : /[A-Z]/.test(letter) ? 0.63 : 0.54)));
+/** What the padding and border of a style add to the width of its content. */
+const inset = (style: unknown) => {
+  if (!obj(style)) return 0;
+  const side = (left: string, start: string) =>
+    Number(style['padding' + left] ?? style['padding' + start] ?? style.paddingHorizontal ?? style.padding ?? 0) +
+    Number(style[`border${left}Width`] ?? style[`border${start}Width`] ?? style.borderWidth ?? 0);
+  return side('Left', 'Start') + side('Right', 'End') || 0;
+};
 /** The host supplies its React and React Native primitives so no framework runtime is bundled. */
 export function createReactNativeA2UIComponent(
   React: ReactRuntime,
@@ -528,6 +560,65 @@ export function createReactNativeA2UIComponent(
   };
   const justify: Record<string, string> = { start: 'flex-start', center: 'center', end: 'flex-end', spaceBetween: 'space-between', spaceAround: 'space-around', spaceEvenly: 'space-evenly' };
   const align: Record<string, string> = { start: 'flex-start', center: 'center', end: 'flex-end', stretch: 'stretch' };
+  const onWeb = primitives.Platform?.OS === 'web';
+  const estimate = (node: NativeNode, estimates: Map<NativeNode, Widths>, buttons: NonNullable<NativeA2UIProps['variantStyles']>['Button']): Widths => {
+    let widths = estimates.get(node);
+    if (widths) return widths;
+    if (node.kind === 'Text') {
+      const text = (node.text ?? '').slice(0, 2000),
+        size = textStyles[node.variant ?? 'body']!.fontSize,
+        natural = Math.min(letters(text) * size, rowWidth),
+        longest = largest(text.split(lineBreak).map(letters)) * size;
+      // Where a line can break after every character, the longest word is one character. A word that is wider than a narrow row, such as a web address, may break.
+      widths = { natural, least: Math.min(natural, longest > rowWidth ? rowWidth / 2 : Math.max(longest, size)), controls: 0 };
+    } else if (node.kind === 'TextField' || node.kind === 'Progress') widths = { natural: controlWidth, least: 0.6 * controlWidth, controls: controlWidth };
+    else if (installed.has(node.kind)) widths = { natural: rowWidth, least: 0, controls: 0 };
+    else {
+      const children = node.children.map(child => estimate(child, estimates, buttons)),
+        together = node.kind === 'Row' ? sum : largest,
+        added = node.kind === 'Button' ? inset(buttons?.[node.variant ?? 'default']) : 0;
+      widths = {
+        natural: together(children.map(child => child.natural)) + added,
+        least: together(children.map(child => child.least)) + added,
+        controls: together(children.map(child => child.controls))
+      };
+    }
+    estimates.set(node, widths);
+    return widths;
+  };
+  /**
+   * How a row divides its width. In a browser, no child gets narrower than its longest word. Yoga, React Native's layout engine, does not know that word. If all children shrank
+   * alike, it would break a short label to make room for the long text beside it. So a single word, and what consists of single words, does not shrink, and the others shrink by
+   * what they have beyond their longest word, so that all reach it at about the same moment. Fields and bars take the room that is left. In a row that is too narrow even for the
+   * longest words, words have to break: `forWords` is the share of the row that the single words may take at most.
+   */
+  const divide = (widths: Widths[], sized: boolean): Place[] => {
+    const isWord = ({ natural, least }: Widths) => least >= 0.9 * natural,
+      words = sum(widths.map(child => (isWord(child) ? child.natural : 0))),
+      rest = widths.filter(child => !isWord(child)),
+      others = sum(rest.map(child => Math.max(child.least, 32))),
+      forWords = words && 1 - (0.9 * others) / (words + others),
+      spare = ({ natural, least }: Widths) => 1 - least / natural,
+      most = largest(rest.map(spare)),
+      // How much less a child shrinks than the one that shrinks most. If the sum of this over the row were larger than the share that is left for these children, the latter could end up
+      // below zero in a narrow row. Yoga then stops shrinking all that follow, and they run out of the screen.
+      less = (child: Widths) => 1 - spare(child) / most,
+      allowed = Math.min(1, (1 - forWords) / sum(rest.map(less)));
+    return widths.map(child => ({
+      inButton: false,
+      sized: sized && child.controls > 0,
+      style: {
+        ...(onWeb
+          ? { flexShrink: 1, minWidth: child.controls ? 0 : 'auto' }
+          : !others
+            ? { flexShrink: 1 }
+            : isWord(child)
+              ? { flexShrink: 0, maxWidth: ((100 * child.natural) / (words || 1)) * forWords + '%' }
+              : { flexShrink: 1 - less(child) * allowed }),
+        ...(sized && child.controls ? { flexGrow: 1, flexBasis: child.controls } : {})
+      }
+    }));
+  };
   return function NativeA2UI({ subscribe, onError, onAction, variantStyles }: NativeA2UIProps): any {
     const [surfaces, setSurfaces] = React.useState<Array<{ surface: NativeSurface; key: number; renderRoot?: NativeNode | undefined }>>([]),
       errors = React.useRef(onError),
@@ -593,17 +684,21 @@ export function createReactNativeA2UIComponent(
       };
     }, [subscribe]);
     const store = storeRef.current;
-    const render = (node: NativeNode, surface: NativeSurface, inButton = false, inRow = false, key = node.id): any => {
+    const estimates = new Map<NativeNode, Widths>();
+    const render = (node: NativeNode, surface: NativeSurface, place: Place, key = node.id): any => {
+      const { inButton, style: placed } = place;
       const extension = installed.get(node.kind);
-      const renderChildren = (insideButton: boolean, insideRow: boolean) => {
+      const renderChildren = (childPlace: (index: number) => Place) => {
         const occurrences = new Map<string, number>();
-        return node.children.map(child => {
+        return node.children.map((child, index) => {
           const occurrence = occurrences.get(child.id) ?? 0;
           occurrences.set(child.id, occurrence + 1);
-          return render(child, surface, insideButton, insideRow, JSON.stringify([child.id, occurrence]));
+          return render(child, surface, childPlace(index), JSON.stringify([child.id, occurrence]));
         });
       };
-      if (node.kind === 'Missing') return React.createElement(primitives.View, { key, collapsable: false, pointerEvents: 'none' });
+      // An empty text takes no room, and an empty heading would be announced without a name.
+      if (node.kind === 'Missing' || (node.kind === 'Text' && !node.text))
+        return React.createElement(primitives.View, { key, ...(node.kind === 'Text' ? { testID: node.id } : {}), collapsable: false, pointerEvents: 'none' });
       if (extension) return React.createElement(extension.render, { ...node.extensionProps, key });
       if (node.kind === 'Text')
         return React.createElement(
@@ -614,7 +709,7 @@ export function createReactNativeA2UIComponent(
             ...(node.variant?.startsWith('h') && !inButton
               ? { accessibilityRole: 'header', accessible: true, ...(primitives.Platform?.OS === 'web' ? { 'aria-level': Number(node.variant.slice(1)) } : {}) }
               : {}),
-            style: inRow ? { ...textStyles[node.variant ?? 'body'], flexShrink: 1 } : textStyles[node.variant ?? 'body']
+            style: { ...textStyles[node.variant ?? 'body'], ...placed }
           },
           node.text
         );
@@ -627,8 +722,7 @@ export function createReactNativeA2UIComponent(
             accessibilityRole: 'button',
             ...(() => {
               const themed = variantStyles?.Button?.[node.variant ?? 'default'];
-              const row = { flexShrink: 1, minWidth: 0 };
-              return themed ? { style: inRow ? [themed, row] : themed } : inRow ? { style: row } : {};
+              return themed ? { style: placed ? [themed, placed] : themed } : placed ? { style: placed } : {};
             })(),
             disabled: !onAction,
             onPress: () => {
@@ -640,12 +734,14 @@ export function createReactNativeA2UIComponent(
               }
             }
           },
-          ...renderChildren(true, false)
+          ...renderChildren(() => ({ inButton: true, sized: place.sized }))
         );
+      // Where the parent does not decide the width, a field or bar has its own. A field would otherwise be as wide as its text, and typing would move the layout.
+      const controlStyle = place.sized ? placed : { width: controlWidth, ...placed };
       if (node.kind === 'TextField')
         return React.createElement(
           primitives.View,
-          { key, testID: node.id, ...(inRow ? { style: { flexShrink: 1, flexGrow: 1, minWidth: 0 } } : {}) },
+          { key, testID: node.id, ...(controlStyle ? { style: controlStyle } : {}) },
           React.createElement(primitives.Text, null, node.label),
           React.createElement(primitives.TextInput, {
             accessibilityLabel: node.label,
@@ -665,7 +761,9 @@ export function createReactNativeA2UIComponent(
         );
       if (node.kind === 'Progress') {
         const max = node.max !== undefined && node.max > 0 ? node.max : 100;
-        const clamped = node.progress === undefined ? undefined : Math.min(Math.max(node.progress, 0), max);
+        const share = node.progress === undefined ? undefined : Math.min(Math.max(node.progress, 0), max) / max;
+        // React Native hands only whole numbers to a screen reader and would announce half of 1 as 0 percent.
+        const percent = share === undefined ? {} : { now: Math.round(share * 100) };
         const themed = variantStyles?.Progress;
         return React.createElement(
           primitives.View,
@@ -675,24 +773,43 @@ export function createReactNativeA2UIComponent(
             accessibilityRole: 'progressbar',
             accessible: true,
             accessibilityLabel: node.label,
-            accessibilityValue: { min: 0, max, ...(clamped !== undefined ? { now: clamped } : {}) },
-            ...(inRow ? { style: { flexShrink: 1, minWidth: 0 } } : {})
+            accessibilityValue: { min: 0, max: 100, ...percent },
+            // React Native for Web does not know accessibilityValue.
+            ...(primitives.Platform?.OS === 'web' ? { 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': percent.now } : {}),
+            ...(controlStyle ? { style: controlStyle } : {})
           },
+          React.createElement(primitives.Text, null, node.label),
           React.createElement(
             primitives.View,
             { style: { height: 4, borderRadius: 2, overflow: 'hidden', backgroundColor: 'rgba(127,127,127,0.35)', ...(themed?.track ?? {}) } },
-            React.createElement(primitives.View, { style: { height: 4, borderRadius: 2, width: ((clamped ?? 0) / max) * 100 + '%', backgroundColor: '#767676', ...(themed?.fill ?? {}) } })
+            React.createElement(primitives.View, { style: { height: 4, borderRadius: 2, width: (share ?? 0) * 100 + '%', backgroundColor: '#767676', ...(themed?.fill ?? {}) } })
           )
         );
       }
       const style = {
-        ...(inRow ? { flexShrink: 1, minWidth: 0 } : {}),
+        ...placed,
         ...(node.kind === 'Column' || node.kind === 'Row'
           ? { flexDirection: node.kind === 'Column' ? 'column' : 'row', ...(node.justify ? { justifyContent: justify[node.justify] } : {}), ...(node.align ? { alignItems: align[node.align] } : {}) }
           : {})
       };
-      return React.createElement(primitives.View, { key, testID: node.id, style }, ...renderChildren(inButton, node.kind === 'Row'));
+      const stretches = node.kind === 'Card' || (node.align ?? 'stretch') === 'stretch',
+        places =
+          node.kind === 'Row'
+            ? divide(
+                node.children.map(child => estimate(child, estimates, variantStyles?.Button)),
+                place.sized
+              )
+            : [];
+      return React.createElement(
+        primitives.View,
+        { key, testID: node.id, style },
+        ...renderChildren(index => ({ sized: place.sized && stretches, ...(stretches ? {} : { style: { maxWidth: '100%' } }), ...places[index], inButton }))
+      );
     };
-    return React.createElement(primitives.View, null, ...surfaces.map(({ surface, key, renderRoot: root }) => React.createElement(primitives.View, { key }, ...(root ? [render(root, surface)] : []))));
+    return React.createElement(
+      primitives.View,
+      null,
+      ...surfaces.map(({ surface, key, renderRoot: root }) => React.createElement(primitives.View, { key }, ...(root ? [render(root, surface, { inButton: false, sized: true })] : [])))
+    );
   };
 }

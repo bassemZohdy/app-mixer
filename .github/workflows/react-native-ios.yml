@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'packages/native/**'
+      - 'adapters/flutter/test/fixtures/dimensions.json'
       - '.github/workflows/react-native-ios.yml'
   workflow_dispatch:
   push:
@@ -26,8 +27,7 @@ jobs:
           npm ci
           npm run build --workspace @app-mixer/native
           npx --yes @react-native-community/cli@20.0.2 init MixerDevice --version 0.83.1 --skip-install --skip-git-init --directory "$RUNNER_TEMP/MixerDevice"
-          cp packages/native/device-test/App.js packages/native/device-test/signed-plan.json "$RUNNER_TEMP/MixerDevice/"
-          cp packages/native/dist/index.js "$RUNNER_TEMP/MixerDevice/app-mixer.js"
+          node packages/native/device-test/prepare-host.mjs "$RUNNER_TEMP/MixerDevice"
           cd "$RUNNER_TEMP/MixerDevice"
           npm install --no-audit --no-fund tweetnacl@1.0.3
       - name: Prepare iOS UI test host

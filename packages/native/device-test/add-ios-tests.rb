@@ -15,6 +15,14 @@ ui.build_configurations.each do |config|
   config.build_settings['SWIFT_VERSION'] = '5.0'
   config.build_settings['TEST_TARGET_NAME'] = 'MixerDevice'
 end
+# The font of the shared layout reference, which prepare-host.mjs wrote.
+font_names = %w[Box.ttf Box_bold.ttf]
+fonts = project.main_group.new_group('Fonts', 'Fonts')
+font_names.each { |name| app.resources_build_phase.add_file_reference(fonts.new_file(name)) }
+info_path = 'MixerDevice/Info.plist'
+info = Xcodeproj::Plist.read_from_path(info_path)
+info['UIAppFonts'] = font_names
+Xcodeproj::Plist.write_to_path(info, info_path)
 project.save
 scheme = Xcodeproj::XCScheme.new
 scheme.configure_with_targets(app, ui, launch_target: true)
