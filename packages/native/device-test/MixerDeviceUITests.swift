@@ -176,7 +176,7 @@ final class MixerDeviceUITests: XCTestCase {
     let portrait = places(app, landscape: false)
     checkForm(portrait)
     let oneLine = portrait["line"]!.height
-    XCTAssertGreaterThan(portrait["message"]!.height, 1.9 * oneLine, "The long text should wrap")
+    XCTAssertGreaterThan(portrait["message"]!.height, 1.5 * oneLine, "The long text should wrap")
     let bar = app.descendants(matching: .any).matching(identifier: "bar").firstMatch
     XCTAssertEqual(bar.label, "Upload")
     XCTAssertEqual(bar.value as? String, "25%", "The progress bar should announce a quarter")

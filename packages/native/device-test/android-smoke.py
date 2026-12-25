@@ -304,7 +304,8 @@ try:
     portrait = places()
     check_form(portrait)
     one_line = portrait['line'][3] - portrait['line'][1]
-    if portrait['message'][3] - portrait['message'][1] < 1.9 * one_line:
+    # Two lines are less than twice as high as one: Android puts the font's padding only above the first line and below the last.
+    if portrait['message'][3] - portrait['message'][1] < 1.5 * one_line:
         raise AssertionError('The long text does not wrap: ' + str(portrait))
     wait_for(lambda nodes: find(nodes, **{'resource-id': 'bar', 'content-desc': 'Upload'}), 'accessible name of the progress bar')
     tap(wait_for(lambda nodes: find(nodes, **{'class': 'android.widget.EditText', 'content-desc': 'Code'}), 'field'))
