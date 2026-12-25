@@ -10,7 +10,7 @@ cd "$1"
 "$tools/aapt2" link -o host.apk --manifest "$source/AndroidManifest.xml" -I "$platform"
 mkdir classes
 javac --release 11 -Xlint:-options -classpath "$platform" -d classes "$source/Host.java"
-"$tools/d8" --min-api 24 --lib "$platform" --output . classes/dev/appmixer/storagehost/Host.class
+"$tools/d8" --min-api 24 --lib "$platform" --output . classes/dev/appmixer/storagehost/*.class
 zip -q host.apk classes.dex
 "$tools/zipalign" 4 host.apk aligned.apk
 keytool -genkeypair -keystore key -storepass storagehost -alias host -keyalg RSA -dname CN=host -validity 2

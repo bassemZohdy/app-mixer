@@ -80,6 +80,12 @@ async function restore(fixture) {
   assert.match(await adb('shell', 'bmgr', 'transport', 'com.android.localtransport/.LocalTransport'), /Selected transport/);
   await adb('shell', "settings put secure backup_local_transport_parameters 'is_encrypted=true'");
   const running = async () => (await adb('shell', `pidof ${host} || true`)).trim();
+  /** Why Android says that the app has ended the last time. */
+  const ended = async () =>
+    (await adb('shell', 'dumpsys', 'activity', 'exit-info', host))
+      .split(/ApplicationExitInfo #1:/)[0]
+      .replace(/\s+/g, ' ')
+      .slice(0, 700);
   /** The cookies that the WebView has written to the disk. */
   const stored = async () => {
     const folder = await mkdtemp(join(tmpdir(), 'storage-loss-'));
@@ -102,7 +108,9 @@ async function restore(fixture) {
     open: url => adb('shell', `am start -S -n ${host}/.Host -d '${url}'`),
     // The app goes to the background and ends there. Android does not back up an app that was stopped by force.
     close: async () => {
-      const before = `${(await running()) ? 'open' : 'no longer running'}, cookies on the disk: ${await stored()}`;
+      const open = await running(),
+        before = `${open ? 'open' : 'no longer running'}, cookies on the disk: ${await stored()}`;
+      if (!open) console.log('the app has ended by itself:', await ended());
       await adb('shell', 'input', 'keyevent', 'KEYCODE_HOME');
       for (const deadline = Date.now() + 60000; ;) {
         await pause(1000);
