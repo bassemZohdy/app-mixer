@@ -6,12 +6,12 @@ const run = promisify(execFile);
 /** Runs adb and returns what it prints. The device's shell reads the words after `shell` as one command, so an address needs quotes in it. */
 export const adb = async (...args) => (await run('adb', args, { timeout: 120000, maxBuffer: 8 * 1024 * 1024 })).stdout;
 
-/** The last messages of browsers and of crashed apps. */
+/** The last messages of browsers and of crashed apps, and what the system said about the app of hosts/android. */
 export const diagnostics = async () =>
-  (await adb('logcat', '-d', '-t', '400'))
+  (await adb('logcat', '-d', '-t', '20000'))
     .split('\n')
-    .filter(line => /chromium|Console|AndroidRuntime|BackupManagerService|RestoreEngine/i.test(line))
-    .slice(-40)
+    .filter(line => /chromium|Console|AndroidRuntime|BackupManagerService|RestoreEngine|storagehost/i.test(line))
+    .slice(-80)
     .join('\n');
 
 /**

@@ -2,9 +2,13 @@
 //   node android-storage-loss.mjs eviction   Chromium takes the app's databases away because the disk is nearly full, by its own rules
 //   node android-storage-loss.mjs restore    Android backs up and restores a small app that shows the page in a WebView (hosts/android)
 // Needs adb on the PATH and the built web package. `eviction` uses the browser ANDROID_BROWSER_PACKAGE, installed from ANDROID_BROWSER_APK if that is given,
-// fills the disk of the emulator for some minutes, and reads the browser's files, for which the image must allow `adb root`. `restore` needs the app that
-// hosts/android/build.sh has built, in ANDROID_HOST_APK. It does not use the browser, because Android backs up only a few settings of Chrome.
+// and fills the disk of the emulator for some minutes. `restore` needs the app that hosts/android/build.sh has built, in ANDROID_HOST_APK. It does not use the
+// browser, because Android backs up only a few settings of Chrome. Both read the app's files, for which the image must allow `adb root`.
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { startStorageLossServer } from '../test/support/storage-loss-fixture.mjs';
 import { adb, diagnostics, prepareBrowser } from './android-device.mjs';
@@ -74,6 +78,22 @@ async function restore(fixture) {
   await adb('shell', 'bmgr', 'enable', 'true');
   assert.match(await adb('shell', 'bmgr', 'transport', 'com.android.localtransport/.LocalTransport'), /Selected transport/);
   await adb('shell', "settings put secure backup_local_transport_parameters 'is_encrypted=true'");
+  const running = async () => (await adb('shell', `pidof ${host} || true`)).trim();
+  /** The cookies that the WebView has written to the disk. */
+  const stored = async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'storage-loss-'));
+    try {
+      await adb('pull', `/data/data/${host}/app_webview/Default/Cookies`, join(folder, 'cookies'));
+      const db = new DatabaseSync(join(folder, 'cookies'), { readOnly: true });
+      const rows = db.prepare('SELECT name, substr(value, 1, 8) AS value FROM cookies').all();
+      db.close();
+      return rows.map(({ name, value }) => `${name}=${value}...`).join(' ') || 'none';
+    } catch (error) {
+      return `unknown (${error.message.trim()})`;
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  };
   await runRestoreScenario({
     fixture,
     name: 'An app with a WebView on Android',
@@ -81,13 +101,15 @@ async function restore(fixture) {
     open: url => adb('shell', `am start -S -n ${host}/.Host -d '${url}'`),
     // The app goes to the background and ends there. Android does not back up an app that was stopped by force.
     close: async () => {
+      const before = `${(await running()) ? 'open' : 'no longer running'}, cookies on the disk: ${await stored()}`;
       await adb('shell', 'input', 'keyevent', 'KEYCODE_HOME');
       for (const deadline = Date.now() + 60000; ;) {
         await pause(1000);
         await adb('shell', 'am', 'kill', host);
-        if (!(await adb('shell', `pidof ${host} || true`)).trim()) return;
+        if (!(await running())) break;
         if (Date.now() > deadline) throw Error('The app does not end in the background');
       }
+      console.log(`the app was ${before}; after it went to the background: ${await stored()}`);
     },
     backup: async () => {
       const result = await adb('shell', 'bmgr', 'backupnow', host);
@@ -109,12 +131,10 @@ const fixture = await startStorageLossServer({ dist: fileURLToPath(new URL('../d
 try {
   await adb('wait-for-device');
   // This starts adb on the device again, which forgets its forwarded ports.
-  if (check === eviction) {
-    await adb('root');
-    for (const deadline = Date.now() + 60000; (await adb('shell', 'id', '-u').catch(() => '')).trim() !== '0';) {
-      if (Date.now() > deadline) throw Error('This image does not allow adb root');
-      await pause(1000);
-    }
+  await adb('root');
+  for (const deadline = Date.now() + 60000; (await adb('shell', 'id', '-u').catch(() => '')).trim() !== '0';) {
+    if (Date.now() > deadline) throw Error('This image does not allow adb root');
+    await pause(1000);
   }
   await adb('reverse', `tcp:${fixture.port}`, `tcp:${fixture.port}`);
   await check(fixture);

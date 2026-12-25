@@ -2,6 +2,7 @@ package dev.appmixer.storagehost;
 
 import android.app.Activity;
 import android.os.Bundle;
+import android.webkit.CookieManager;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
@@ -16,5 +17,12 @@ public final class Host extends Activity {
         view.setWebViewClient(new WebViewClient());
         setContentView(view);
         view.loadUrl(getIntent().getDataString());
+    }
+
+    /** Android may end an app in the background at any time, and a WebView writes cookies to the disk some time after they have changed. */
+    @Override
+    protected void onPause() {
+        super.onPause();
+        CookieManager.getInstance().flush();
     }
 }

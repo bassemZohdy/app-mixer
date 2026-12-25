@@ -64,13 +64,22 @@ export async function runBrowserStorageScenario({
     }
   };
   const visit = async label => {
-    if (openTimedOut) await startBrowser(label);
-    fixture.report = undefined;
-    const { starts } = fixture;
-    if (await gaveUp(url)) console.log(`${label}: the command to open the page timed out; waiting for the page`);
-    if (!(await until(() => fixture.report !== undefined, reportLimitMs))) {
-      const asked = fixture.starts > starts ? 'opened the page but' : 'did not ask for the page and';
-      throw Error(`${label}: ${name} ${asked} did not report within ${reportLimitMs / 1000} s\n${(await diagnostics?.().catch(() => '')) ?? ''}`);
+    for (const started = Date.now(); ;) {
+      if (openTimedOut) await startBrowser(label);
+      fixture.report = undefined;
+      const { starts } = fixture,
+        timedOut = await gaveUp(url);
+      if (timedOut) console.log(`${label}: the command to open the page timed out; waiting for the page`);
+      if (await until(() => fixture.report !== undefined, reportLimitMs)) break;
+      const asked = fixture.starts > starts;
+      // A device can also get stuck after the blank page. A page that the browser has not asked for has stored nothing, and the restart ends the command that
+      // gave up, so the page may be opened again.
+      if (!timedOut || asked || !restart || Date.now() - started >= openLimitMs)
+        throw Error(
+          `${label}: ${name} ${asked ? 'opened the page but' : 'did not ask for the page and'} did not report within ${reportLimitMs / 1000} s\n${(await diagnostics?.().catch(() => '')) ?? ''}`
+        );
+      console.log(`${label}: the browser did not ask for the page; restarting the device`);
+      await restart();
     }
     console.log(label, JSON.stringify(fixture.report));
     return fixture.report;

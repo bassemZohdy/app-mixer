@@ -29,6 +29,19 @@ jobs:
           npm run build
       - name: Safari in an iOS Simulator
         run: node packages/web/device-test/ios-browser-storage.mjs
+  ios-app-storage:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Build
+        run: |
+          npm ci
+          npm run build
       - name: Eviction, and backup and restore, in an app with a WKWebView
         run: |
           sh packages/web/device-test/hosts/ios/build.sh "$RUNNER_TEMP/host"

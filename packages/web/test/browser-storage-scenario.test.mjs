@@ -62,6 +62,25 @@ test('FIX-057 a device on which the open command gives up is restarted until the
   assert.equal(restarts, 2);
 });
 
+test('FIX-057 a device that gets stuck after the blank page is restarted, and its page opened again, until the time is up', async () => {
+  let restarts = 0;
+  const restart = async () => {
+      restarts++;
+    },
+    stuckFor = times => async (attempt, load) => {
+      if (attempt % 2 === 0 && restarts < times) throw Error('timed out');
+      await load();
+    };
+  assert.deepEqual(await scenario(stuckFor(2), { restart, openLimitMs: 5000, reportLimitMs: 300 }), {
+    result: 'passed',
+    opened: 'blank page blank page blank page blank page blank page blank page'
+  });
+  assert.equal(restarts, 2);
+  restarts = 0;
+  assert.match((await scenario(stuckFor(Infinity), { restart, openLimitMs: 500, reportLimitMs: 300 })).result, /did not ask for the page and did not report within 0.3 s/);
+  assert.equal(restarts, 1);
+});
+
 test('FIX-057 a page that the browser opens after the open command gave up is not opened again', async () => {
   const opening = async (attempt, load) => {
     if (attempt > 2) return load();
