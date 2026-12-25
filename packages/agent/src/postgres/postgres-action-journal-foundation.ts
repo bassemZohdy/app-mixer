@@ -322,6 +322,7 @@ export class PostgresAgentActionJournalFoundation {
     const serialized = actionJSON(input),
       hash = createHash('sha256').update(serialized).digest('hex'),
       bound = authority ?? null;
+    const asked = performance.now();
     const prepared = await this.transaction(async query => {
       const run = await this.run(query, true);
       let row = await this.row(query, actionId);
@@ -336,7 +337,7 @@ export class PostgresAgentActionJournalFoundation {
       if (row.operation_id !== operationId || row.input_hash !== hash || row.input_json !== serialized || action.maxAttempts !== maxAttempts) throw Error('Action identity conflict');
       if (action.status === 'succeeded') {
         if (typeof row.result_json !== 'string') throw Error('Invalid shared action data');
-        return { cached: true, result: row.result_json, key: action.idempotencyKey };
+        return { cached: true, result: row.result_json, key: action.idempotencyKey, leaseMs: 0 };
       }
       if (action.status !== 'ready' || action.attempts >= maxAttempts) throw Error('Action requires reconciliation');
       if (requiresApproval) {
@@ -399,10 +400,12 @@ export class PostgresAgentActionJournalFoundation {
           throw new AgentError('conflict', 'Approval required');
       }
       await query("UPDATE app_mixer_shared_actions SET status='dispatching',attempts=attempts+1 WHERE tenant_id=$1 AND agent_id=$2 AND run_id=$3 AND action_id=$4", [...this.args(), actionId]);
-      return { cached: false, result: null, key: action.idempotencyKey };
+      return { cached: false, result: null, key: action.idempotencyKey, leaseMs: Number(run.lease_until) - Number(run.now) };
     });
     if (prepared.cached) return JSON.parse(prepared.result!);
     try {
+      // The answer can come long after the commit, for example when a network partition heals, and another node may have repeated this action by then.
+      if (performance.now() - asked >= prepared.leaseMs) throw Error('Action lease unavailable');
       const result = actionJSON(await dispatch(JSON.parse(serialized), prepared.key));
       await this.transaction(async query => {
         await this.run(query, true);

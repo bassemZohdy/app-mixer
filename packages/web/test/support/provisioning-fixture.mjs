@@ -64,9 +64,12 @@ export function createGrant() {
   return { keys, carried };
 }
 
-/** Serves /app.html (with or without the grant, see `fixture.withGrant`) and the built modules; the page posts /result. */
+/**
+ * Serves /app.html (with or without the grant, see `fixture.withGrant`), the built modules and a blank page; the page posts /result.
+ * `fixture.starts` counts the requests for /app.html and `fixture.blanks` those for the blank page.
+ */
 export async function startProvisioningServer({ dist, keys, carried, port = 0 }) {
-  const fixture = { report: undefined, withGrant: true, modules: [], waiting: [], port: 0, server: undefined };
+  const fixture = { report: undefined, withGrant: true, starts: 0, blanks: 0, modules: [], waiting: [], port: 0, server: undefined };
   fixture.server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://local');
     if (url.pathname === '/wait') {
@@ -89,8 +92,15 @@ export async function startProvisioningServer({ dist, keys, carried, port = 0 })
     }
     if (url.pathname === '/app.html') {
       fixture.report = undefined;
+      fixture.starts++;
       response.writeHead(200, { 'content-type': 'text/html' });
       response.end(provisioningPage(keys, fixture.withGrant ? carried : null));
+      return;
+    }
+    if (url.pathname === '/blank.html') {
+      fixture.blanks++;
+      response.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' });
+      response.end('<!doctype html><title>Blank</title>');
       return;
     }
     const file = url.pathname.slice(1);

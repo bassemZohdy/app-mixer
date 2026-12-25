@@ -84,4 +84,38 @@ Two opt-in tests (`APP_MIXER_TEST_S3=docker`, run in CI) exercise the recovery p
 2. **After the provider applied the write, with its response lost.** The verifier finds the matching object and reconciles the action as `applied` with its result. The retried run returns that result without dispatching again.
 3. **After the result was recorded.** No reconciliation is needed, and the retried run returns the recorded result.
 
-In every case the provider ends up with exactly one object for the key, holding the journaled input. The same provider then passes `checkIdempotencyContract`; when `If-None-Match` is removed from the write, the contract's conflicting-input check fails. These tests use a local SeaweedFS container: a managed object store, a provider that fails over and a network partition between the worker and the provider beyond a dropped connection are not exercised.
+In every case the provider ends up with exactly one object for the key, holding the journaled input. The same provider then passes `checkIdempotencyContract`; when `If-None-Match` is removed from the write, the contract's conflicting-input check fails. These tests use a local SeaweedFS container: a managed object store, a provider that fails over and a network partition between the worker and the provider beyond a dropped connection are not exercised. The next section repeats the recovery against a provider on the internet.
+
+## Ambiguous outcomes at an external provider
+
+The workflow `external-provider.yml` (weekly, on main, and on pull requests that touch this code) takes the same recovery paths to a provider the project does not control: GitHub's REST API, over the internet. One effect is one label in this repository, and its description holds the idempotency key and the input. GitHub does nothing with that key, so sending an order twice creates two labels.
+
+A relay beside the client (`packages/core/test/fixtures/github-provider.mjs`) lets the TLS handshake through and then withholds either the request or the answer. In both cases the client sees a connection that was accepted and stays silent until its timeout, and cannot tell whether GitHub acted. The verifier asks GitHub for the labels that carry the key:
+
+- One label with the same input means the effect was applied.
+- No label means it was not applied, but only 15 seconds after the client gave up. GitHub [ends a request that takes longer than 10 seconds](https://docs.github.com/en/rest/using-the-rest-api/troubleshooting-the-rest-api#timeouts), so until then a request it has already received could still take effect. The verifier answers `unknown` in the meantime.
+
+Transcript of run [51683701197](https://github.com/bassemZohdy/app-mixer/actions/runs/51683701197) on 2026-12-24 (times in UTC):
+
+```
+packages/core/test/staged-github-provider.test.mjs
+23:08:52  A-1: the client timed out on attempt 1 (lose-response); the submission is uncertain
+23:08:52  A-1: GitHub holds one label for the key; reconciled as applied
+23:08:56  B-2: the client timed out on attempt 1 (lose-request); the submission is uncertain
+23:08:56  B-2: GitHub holds no label yet, and it is too early to conclude anything; still uncertain
+23:09:12  B-2: GitHub holds no label 15 s after the timeout; reconciled as not applied
+23:09:16  B-2: the client timed out on attempt 2 (lose-response); the submission is uncertain
+23:09:16  B-2: GitHub holds one label for the key after two attempts; reconciled as applied
+23:09:18  three orders, four attempts, three labels; every order placed exactly once
+23:09:21  C-3: sending the same order again, without reconciling, places it a second time
+
+packages/agent/test/postgres-run-github-provider.test.mjs
+23:08:50  node-a was killed mid-request: GitHub had applied run-1/a1 and the answer never arrived
+23:08:50  node-b was killed mid-request: run-2/a1 never reached GitHub
+23:09:10  node-c and node-d reconciled run-1/a1 as applied and run-2/a1 as not_applied and finished all 3 runs
+23:09:10  GitHub holds 9 labels for 9 actions, one each
+```
+
+The second file also runs `checkIdempotencyContract` on this API. Naming the label after the key passes every check, because GitHub accepts a name only once and the client compares the label that exists with its input. A label with a random name fails three of the four: a replay creates a second label, four concurrent attempts and a replay create five, and a reused key with other input is accepted. A provider without idempotency keys can still be called safely when the effect itself can carry the key as a unique name.
+
+What this does not show: the effect is a label, not a payment; the relay loses the traffic, not a real outage; and GitHub is one provider. Any other provider the agents may call needs its own run.

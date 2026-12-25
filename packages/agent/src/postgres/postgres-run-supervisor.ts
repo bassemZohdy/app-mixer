@@ -3,6 +3,7 @@ import type { ActionVerification, ActionVerificationRequest } from '../runs/acti
 import type { AgentRunScope } from '../runs/durable-runs.js';
 import type { PostgresAgentActionJournal, PostgresAgentRun, PostgresAgentRuns, PostgresRunClaimLimits } from './postgres-agent-runs.js';
 import { isIdentifier } from '../validation.js';
+import { watchLease } from './lease-clock.js';
 
 type Outcome = 'succeeded' | 'failed' | 'stopped' | 'uncertain';
 export type PostgresRunExecution = { run: PostgresAgentRun; journal: PostgresAgentActionJournal; signal: AbortSignal };
@@ -13,7 +14,7 @@ export type PostgresRunSupervisorOptions = {
   runs: PostgresAgentRuns;
   scope: AgentRunScope;
   workerId: string;
-  /** Perform one claimed run through `journal`; stop promptly when `signal` aborts (lease lost or stopping). */
+  /** Perform one claimed run through `journal`; stop promptly when `signal` aborts (lease lost or stopping), and pass it on to requests with an external effect. */
   execute: (execution: PostgresRunExecution) => Promise<Outcome>;
   /** Ask the external system whether an interrupted action took effect, without replaying it. */
   verify: (request: ActionVerificationRequest) => Promise<ActionVerification>;
@@ -173,6 +174,7 @@ export class PostgresRunSupervisor {
     for (const run of await runs.queued(scope)) {
       if (this.active.size >= this.o.maxConcurrent || this.stopped) return;
       let lease: PostgresAgentRun | undefined;
+      const asked = performance.now();
       try {
         lease = await runs.claim(scope, run.runId, run.revision, this.o.workerId, this.o.leaseMs, this.o.limits);
       } catch (error) {
@@ -188,25 +190,29 @@ export class PostgresRunSupervisor {
       }
       if (lease) {
         this.event({ type: 'claimed', runId: lease.runId });
-        this.launch(lease);
+        this.launch(lease, asked);
       }
     }
   }
-  private launch(lease: PostgresAgentRun): void {
-    const { runs, scope } = this.o,
+  private launch(lease: PostgresAgentRun, claimed: number): void {
+    const { runs, scope, leaseMs } = this.o,
       controller = new AbortController(),
       token = lease.leaseToken!;
     let revision = lease.revision;
     const renewal = setInterval(
       () => {
+        const asked = performance.now();
         runs
-          .renew(scope, lease.runId, revision, token, this.o.leaseMs)
+          .renew(scope, lease.runId, revision, token, leaseMs)
           .then(run => {
             revision = run.revision;
+            clock.renewed(asked);
           })
           .catch(async () => {
+            const current = await runs.get(scope, lease.runId).catch(() => null);
+            // The database did not answer. The next renewal tries again, until the clock says that the lease has ended.
+            if (current === null) return;
             // A pause or cancel request changes the revision; follow it. Anything else means the lease is gone.
-            const current = await runs.get(scope, lease.runId).catch(() => undefined);
             if (current && current.leaseToken === token && current.status === 'running') {
               revision = current.revision;
               return;
@@ -219,8 +225,12 @@ export class PostgresRunSupervisor {
             controller.abort(Error('Lease lost'));
           });
       },
-      Math.max(500, Math.floor(this.o.leaseMs / 3))
+      Math.max(500, Math.floor(leaseMs / 3))
     );
+    const clock = watchLease(claimed, leaseMs, () => {
+      clearInterval(renewal);
+      controller.abort(Error('Lease lost'));
+    });
     const done = (async () => {
       let outcome: Outcome;
       try {
@@ -230,6 +240,7 @@ export class PostgresRunSupervisor {
         outcome = 'uncertain';
       }
       clearInterval(renewal);
+      clock.stop();
       // A pause or cancel request can land between reading the run and settling it; settling at a stale revision loses that race, so read again and retry a few times
       // instead of leaving a finished run leased until its lease expires and it is retried.
       await this.guard(async () => {

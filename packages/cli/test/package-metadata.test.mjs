@@ -70,10 +70,27 @@ test('TASK-002.1.6 the Node floor is 22.22.2 in engines, README, CONTRIBUTING, t
   }
 });
 
+// Every update moves the exact versions, so they are not repeated here: a test that names them fails each dependency pull request until someone edits it.
+function sharedVersion(manifests, dependency) {
+  const declared = Object.entries(manifests).map(([name, value]) => [name, { ...value.devDependencies, ...value.dependencies }[dependency]]);
+  const missing = declared.filter(([, version]) => version === undefined).map(([name]) => name);
+  assert.deepEqual(missing, [], dependency + ' is declared by every package that uses it');
+  assert.equal(new Set(declared.map(([, version]) => version)).size, 1, dependency + ' has one version: ' + declared.map(item => item.join(' ')).join(', '));
+  return declared[0][1];
+}
+
 test('TASK-002.1.6 jsdom 31 and OpenTelemetry API 1.10 are declared by every package that uses them', () => {
-  for (const name of ['web', 'cli', 'agent']) assert.equal({ ...manifest(name).devDependencies, ...manifest(name).dependencies }.jsdom, '^31.0.1', name + ' jsdom');
-  for (const name of ['core', 'agent']) assert.equal(manifest(name).dependencies['@opentelemetry/api'], '1.10.0', name + ' @opentelemetry/api');
-  for (const dependency of ['@opentelemetry/context-async-hooks', '@opentelemetry/core', '@opentelemetry/sdk-trace']) assert.equal(manifest('core').devDependencies[dependency], '3.1.1', dependency);
+  const of = (dependency, ...names) => sharedVersion(Object.fromEntries(names.map(name => [name, manifest(name)])), dependency);
+  assert.match(of('jsdom', 'web', 'cli', 'agent'), /^\^31\.\d+\.\d+$/);
+  assert.match(of('@opentelemetry/api', 'core', 'agent'), /^1\.10\.\d+$/);
+  for (const dependency of ['@opentelemetry/context-async-hooks', '@opentelemetry/core', '@opentelemetry/sdk-trace']) assert.match(of(dependency, 'core', 'cli', 'agent'), /^3\.\d+\.\d+$/);
+});
+
+test('FIX-059 a shared dependency that one package lacks or declares in another version is reported', () => {
+  const both = { web: { dependencies: { jsdom: '^31.0.1' } }, cli: { devDependencies: { jsdom: '^31.0.1' } } };
+  assert.equal(sharedVersion(both, 'jsdom'), '^31.0.1');
+  assert.throws(() => sharedVersion({ ...both, agent: {} }, 'jsdom'), /jsdom is declared by every package that uses it/);
+  assert.throws(() => sharedVersion({ ...both, agent: { dependencies: { jsdom: '^31.3.0' } } }, 'jsdom'), /jsdom has one version: web \^31\.0\.1, cli \^31\.0\.1, agent \^31\.3\.0/);
 });
 
 // TASK-014: JSON.parse keeps the last of a repeated key, so a duplicate hides in a manifest unless the text is scanned.

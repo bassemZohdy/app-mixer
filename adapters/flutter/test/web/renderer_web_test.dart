@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../signed_plan_fixture.dart';
 import '../signed_registry_plan_fixture.dart';
+import '../dimensions_parity.dart';
 import '../parity_scenario.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -21,6 +22,11 @@ void main() {
   testWidgets('row cross-axis alignment places children consistently', verifyRowAlignment);
   testWidgets('column cross-axis alignment places children consistently', verifyColumnAlignment);
   testWidgets('card does not add layout margins or decoration', verifyCardLayoutParity);
+  testWidgets('fields and progress bars keep a usable width in every layout', verifyControlWidths);
+  testWidgets('shows deeply nested rows and columns, and lays them out quickly', verifyDeepNesting);
+  testWidgets('places every component of the shared layout reference as the web renderer does', (tester) async {
+    expect(await expectDimensionParity(tester),greaterThan(200));
+  });
   testWidgets('exposes the correct heading levels to web semantics', (tester) async {
     final semantics=tester.ensureSemantics();
     try {
@@ -56,7 +62,7 @@ void main() {
       {'id':'root','component':'Row','align':'start','justify':'spaceBetween','children':['left','right']},
       {'id':'left','component':'Text','text':'Left'}, {'id':'right','component':'Text','text':'Right'}
     ]}});
-    await tester.pump();final row=tester.getRect(find.ancestor(of:find.text('Left'),matching:find.byType(Row)).first);
+    await tester.pump();final row=tester.getRect(componentBox('root'));
     expect(row.width,280);expect(tester.getRect(find.text('Left')).left,closeTo(row.left,0.01));expect(tester.getRect(find.text('Right')).right,closeTo(row.right,0.01));expect(errors,isEmpty);expect(tester.takeException(),isNull);
   });
   test('verifies the signed plan in a browser', () async {

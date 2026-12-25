@@ -96,6 +96,27 @@ test('Sentry webhook adapter rejects invalid configuration', () => {
     { ...base, previousSecrets: ['x'.repeat(20), 'y'.repeat(20), 'z'.repeat(20)] }
   ])
     assert.throws(() => createSentryWebhookAdapter(bad), /configuration/);
-  const mapped = createSentryWebhookAdapter(base).mapAuthenticatedBody(Buffer.from(body({ action: 'resolved', data: { error: { id: '1' } } })));
-  assert.equal(mapped.eventType, 'sentry.error.resolved');
+});
+
+test('FIX-064 an event is named after its resource, whatever other keys its data has', () => {
+  const adapter = createSentryWebhookAdapter(base),
+    type = (action, ...keys) => adapter.mapAuthenticatedBody(Buffer.from(body({ action, data: Object.fromEntries(keys.map(key => [key, {}])) }))).eventType;
+  // What Sentry's source sends for every resource (25.7.0 and 24 December 2026), under the name that it puts in Sentry-Hook-Resource.
+  for (const [resource, ...shapes] of [
+    ['issue', ['issue'], ['assignee', 'issue'], ['resolution_type', 'issue']],
+    ['error', ['error']],
+    ['comment', ['comment_id', 'issue_id', 'project_slug', 'timestamp', 'comment']],
+    ['installation', ['installation']],
+    ['metric_alert', ['metric_alert', 'description_text', 'description_title', 'web_url']],
+    ['event_alert', ['event', 'triggered_rule'], ['event', 'triggered_rule', 'issue_alert']],
+    ['activity_alert', ['issue', 'activity', 'alert']],
+    ['seer', ['run_id', 'sentry_run_id', 'group_id'], ['run_id', 'sentry_run_id', 'group_id', 'code_changes', 'iteration_index']],
+    ['preprod_artifact', ['buildId', 'featureType', 'organizationSlug', 'projectSlug', 'platform', 'appInfo', 'gitInfo']],
+    // One that Sentry may add.
+    ['release', ['release']]
+  ])
+    for (const keys of shapes) assert.equal(type('created', ...keys), `sentry.${resource}.created`, keys.join());
+  // Two resources, or several keys that name none, do not say what the event is about.
+  for (const keys of [['issue', 'error'], ['run_id', 'buildId'], ['release', 'version'], ['constructor', 'toString'], []])
+    assert.throws(() => type('created', ...keys), /Invalid Sentry webhook payload/, keys.join());
 });

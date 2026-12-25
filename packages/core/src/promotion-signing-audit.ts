@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createHash, type KeyObject } from 'node:crypto';
 import { signPromotionPackage, type SignedPromotionPackage, type PromotionSignatureEvidence } from './signed-promotion.js';
 import { validEnvironment, type PromotionPackage } from './promotion.js';
-import { openDatabase } from '@app-mixer/shared';
+import { installSchema, openDatabase } from '@app-mixer/shared';
 
 export type PromotionSigningAuditEntry = {
   sequence: number;
@@ -171,13 +171,15 @@ export class SqlitePromotionSigningAudit {
     this.clock = options.clock ?? Date.now;
     this.db = openDatabase(path);
     try {
-      this.db.exec(`PRAGMA busy_timeout=5000;
+      installSchema(this.db, () =>
+        this.db.exec(`PRAGMA busy_timeout=5000;
    CREATE TABLE IF NOT EXISTS promotion_signing_audit (sequence INTEGER PRIMARY KEY, previous_hash TEXT NOT NULL, recorded_at INTEGER NOT NULL, tenant_id TEXT NOT NULL, principal_id TEXT NOT NULL, 
      application_id TEXT NOT NULL, source_environment TEXT NOT NULL, source_version INTEGER NOT NULL, package_digest TEXT NOT NULL, target_environment TEXT NOT NULL, key_id TEXT NOT NULL, 
        expected_version INTEGER, signer_principal TEXT, signature TEXT NOT NULL, hash TEXT NOT NULL UNIQUE);
    CREATE INDEX IF NOT EXISTS promotion_signing_audit_signature ON promotion_signing_audit(signature);
    CREATE TRIGGER IF NOT EXISTS promotion_signing_audit_no_update BEFORE UPDATE ON promotion_signing_audit BEGIN SELECT RAISE(ABORT,'promotion signing audit is append-only'); END;
-   CREATE TRIGGER IF NOT EXISTS promotion_signing_audit_no_delete BEFORE DELETE ON promotion_signing_audit BEGIN SELECT RAISE(ABORT,'promotion signing audit is append-only'); END;`);
+   CREATE TRIGGER IF NOT EXISTS promotion_signing_audit_no_delete BEFORE DELETE ON promotion_signing_audit BEGIN SELECT RAISE(ABORT,'promotion signing audit is append-only'); END;`)
+      );
     } catch (error) {
       this.db.close();
       throw error;

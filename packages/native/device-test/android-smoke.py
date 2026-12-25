@@ -25,8 +25,9 @@ def wait_for(predicate, description, seconds=90):
             root = tree()
             last_tree = root
             nodes = list(root.iter('node'))
-            if any('FAIL' in node.get('text', '') for node in nodes):
-                raise AssertionError('React Native fixture reported a failure')
+            failures = [node.get('text') for node in nodes if 'FAIL' in node.get('text', '')]
+            if failures:
+                raise AssertionError('React Native fixture reported a failure: ' + '\n'.join(failures))
             value = predicate(nodes)
             if value is not None:
                 return value
@@ -247,3 +248,108 @@ for direction in ['ltr', 'rtl']:
     if any(abs(actual - target) > tolerance for actual, target in zip(measured, expected)):
         raise AssertionError(direction + ' resolved slot spacing differs: ' + str((measured, expected)))
 print('React Native Android device interaction passed')
+
+
+# The screen behind "More checks", on a display like that of a phone: 360 by 780 dp of three pixels each. The emulator's own display has one pixel
+# per dp, where Android rounds text sizes to whole pixels so coarsely that layouts differ from the browser for that reason alone.
+def with_id(nodes, name):
+    return next((n for n in nodes if n.get('resource-id', '').rsplit('/', 1)[-1] == name), None)
+
+
+def open_checks():
+    adb('shell', 'am', 'force-stop', 'com.mixerdevice')
+    adb('shell', 'am', 'start', '-n', 'com.mixerdevice/.MainActivity')
+    tap(wait_for(lambda nodes: next((n for n in nodes if n.get('content-desc') == 'More checks' and n.get('clickable') == 'true'), None), 'button for more checks'))
+    parity = wait_for(lambda nodes: next((n for n in nodes if n.get('text', '').startswith('layout parity: ')), None), 'comparison of the shared layouts')
+    print(parity.get('text'))
+
+
+def places(landscape=False):
+    names = ['form-host', 'line', 'label', 'message', 'order', 'number', 'photo', 'bar', 'code', 'send']
+
+    def measure(nodes):
+        found = {name: with_id(nodes, name) for name in names}
+        if any(node is None for node in found.values()):
+            return None
+        rects = {name: tuple(value / 3 for value in bounds(node)) for name, node in found.items()}
+        return rects if (rects['form-host'][2] > 600) == landscape else None
+    return wait_for(measure, 'form in ' + ('landscape' if landscape else 'portrait'))
+
+
+def near(actual, expected, description):
+    if abs(actual - expected) > 1:
+        raise AssertionError(f'{description}: {actual} instead of {expected}')
+
+
+def check_form(rects):
+    left, _, right, _ = rects['form-host']
+    height = lambda name: rects[name][3] - rects[name][1]
+    for label, beside in [('label', 'message'), ('order', 'number'), ('photo', 'bar')]:
+        near(height(label), height('line'), label + ' does not stay on one line')
+        near(rects[beside][0], rects[label][2], beside + ' does not start beside ' + label)
+        if rects[beside][2] > right + 1:
+            raise AssertionError(beside + ' is wider than the screen: ' + str(rects))
+    for control in ['number', 'bar']:
+        near(rects[control][2], right, control + ' does not take the room that is left')
+    near(rects['code'][2] - rects['code'][0], 160, 'Width of a centered field')
+    for name in ['code', 'send']:
+        near((rects[name][0] + rects[name][2]) / 2, (left + right) / 2, name + ' is not centered')
+
+
+typed = 'A' + '1234567890' * 4
+try:
+    adb('shell', 'wm', 'size', '1080x2340')
+    adb('shell', 'wm', 'density', '480')
+    open_checks()
+    portrait = places()
+    check_form(portrait)
+    one_line = portrait['line'][3] - portrait['line'][1]
+    # Two lines are less than twice as high as one: Android puts the font's padding only above the first line and below the last.
+    if portrait['message'][3] - portrait['message'][1] < 1.5 * one_line:
+        raise AssertionError('The long text does not wrap: ' + str(portrait))
+    wait_for(lambda nodes: find(nodes, **{'resource-id': 'bar', 'content-desc': 'Upload'}), 'accessible name of the progress bar')
+    tap(wait_for(lambda nodes: find(nodes, **{'class': 'android.widget.EditText', 'content-desc': 'Code'}), 'field'))
+    adb('shell', 'input', 'text', typed)
+    wait_for(lambda nodes: find(nodes, **{'class': 'android.widget.EditText', 'content-desc': 'Code', 'text': typed}), 'typed text')
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    if places() != portrait:
+        raise AssertionError('Typing moved the layout: ' + str((portrait, places())))
+    tap(wait_for(lambda nodes: next((n for n in nodes if n.get('content-desc') == 'Send' and n.get('clickable') == 'true'), None), 'send button'))
+
+    def kept(nodes):
+        return True if find(nodes, text='Sent ' + typed) is not None and find(nodes, **{'content-desc': 'Code', 'text': typed}) is not None else None
+    wait_for(kept, 'action with the typed text')
+    adb('shell', 'settings', 'put', 'system', 'accelerometer_rotation', '0')
+    adb('shell', 'settings', 'put', 'system', 'user_rotation', '1')
+    check_form(places(landscape=True))
+    wait_for(kept, 'state after turning the device')
+    adb('shell', 'settings', 'put', 'system', 'user_rotation', '0')
+    if places() != portrait:
+        raise AssertionError('The layout changed after turning the device back: ' + str((portrait, places())))
+    print('Form in both orientations passed')
+    adb('shell', 'input', 'keyevent', 'KEYCODE_HOME')
+    wait_for(lambda nodes: True if with_id(nodes, 'form-host') is None else None, 'app in the background')
+    adb('shell', 'am', 'start', '-n', 'com.mixerdevice/.MainActivity')
+    wait_for(kept, 'state after the app was in the background')
+    print('Return from the background passed')
+    # A barcode scanner types a whole code at once, and sometimes a second one after it.
+    tap(wait_for(lambda nodes: find(nodes, **{'content-desc': 'Check typing'}), 'button for the typing check'))
+    for attempt in range(10):
+        tap(wait_for(lambda nodes: find(nodes, **{'content-desc': 'New form'}), 'button for a new form'))
+        tap(wait_for(lambda nodes: find(nodes, **{'class': 'android.widget.EditText', 'content-desc': 'Code', 'text': ''}), 'empty field'))
+        for codes in [1, 2]:
+            time.sleep(attempt % 5 * 0.2)
+            adb('shell', 'input', 'text', typed)
+            wait_for(lambda nodes, text=typed * codes: find(nodes, **{'content-desc': 'Code', 'text': text}), f'{codes} codes in round {attempt + 1}', 20)
+    print('10 rounds of typing at once passed')
+    adb('shell', 'settings', 'put', 'system', 'font_scale', '2.0')
+    open_checks()
+    large = places()
+    check_form(large)
+    if large['line'][3] - large['line'][1] < 1.3 * one_line:
+        raise AssertionError('The system font size has no effect: ' + str((portrait['line'], large['line'])))
+    print('Form with the largest system font passed')
+finally:
+    for command in [('settings', 'put', 'system', 'font_scale', '1.0'), ('settings', 'put', 'system', 'user_rotation', '0'), ('wm', 'density', 'reset'), ('wm', 'size', 'reset')]:
+        adb('shell', *command)
+    print(adb('logcat', '-d', '-s', 'ReactNativeJS'))

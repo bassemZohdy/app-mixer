@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import type { CapabilityAuditEvent } from './capabilities.js';
-import { openDatabase } from '@app-mixer/shared';
+import { installSchema, openDatabase } from '@app-mixer/shared';
 import { isNonNegativeInteger } from './validation.js';
 
 export type StoredCapabilityAuditEvent = CapabilityAuditEvent & { sequence: number; recordedAt: number };
@@ -17,48 +17,10 @@ export class SqliteCapabilityAudit {
     this.clock = options.clock ?? Date.now;
     this.db = openDatabase(path);
     try {
-      this.db.exec(
-        'PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS capability_audit (sequence INTEGER PRIMARY KEY AUTOINCREMENT, recorded_at INTEGER NOT NULL, invocation_id TEXT NOT NULL,' +
-          ' operation_id TEXT NOT NULL, tenant_id TEXT NOT NULL, principal_id TEXT NOT NULL,' +
-          ' outcome TEXT NOT NULL); CREATE INDEX IF NOT EXISTS capability_audit_tenant_sequence ON capability_audit(tenant_id,' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          '' +
-          'sequence);'
+      installSchema(this.db, () =>
+        this.db.exec(`CREATE TABLE IF NOT EXISTS capability_audit (sequence INTEGER PRIMARY KEY AUTOINCREMENT, recorded_at INTEGER NOT NULL, invocation_id TEXT NOT NULL,
+          operation_id TEXT NOT NULL, tenant_id TEXT NOT NULL, principal_id TEXT NOT NULL, outcome TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS capability_audit_tenant_sequence ON capability_audit(tenant_id,sequence);`)
       );
     } catch (error) {
       this.db.close();

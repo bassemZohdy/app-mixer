@@ -84,7 +84,7 @@ Payload, operation ID, request key, external idempotency key and state are encry
 
 ### Rollback anchor
 
-A host can pass `rollbackAnchor: {read, advance}` to `EncryptedBrowserQueue.open` to detect a queue partition restored from an older copy of browser storage. The queue then keeps a monotonic change counter, encrypted and authenticated with the queue key and bound to the partition, and advances it in the same IndexedDB transaction as every enqueue, conflict resolution, transition and key rotation. The current counter also authenticates a digest of the entire encrypted queue partition, detecting selective replacement, insertion, deletion or partition reassignment of its records. Repeated idempotent enqueues and reads do not advance it. `read()` must return the host's stored floor as a nonnegative safe integer, and `advance(counter)` must durably keep the maximum value it has received; tabs can report values out of order. Store the floor outside the browser profile being protected, for example in an authenticated server record or platform secure storage, and scope it to the same tenant, application and principal.
+A host can pass `rollbackAnchor: {read, advance}` to `EncryptedBrowserQueue.open` to detect a queue partition restored from an older copy of browser storage. The queue then keeps a monotonic change counter, encrypted and authenticated with the queue key and bound to the partition, and advances it in the same IndexedDB transaction as every enqueue, conflict resolution, transition and key rotation. The current counter also authenticates a digest of the entire encrypted queue partition, detecting selective replacement, insertion, deletion or partition reassignment of its records. Repeated idempotent enqueues and reads do not advance it. `read()` must return the host's stored floor as a nonnegative safe integer, and `advance(counter)` must durably keep the maximum value it has received; tabs can report values out of order. Store the floor outside the browser profile being protected, for example in an authenticated server record or platform secure storage. Keep one for every tenant, application, principal and device: each device has a queue and a counter of its own, and with a shared floor the queue of a second device would look rolled back.
 
 Opening and queue operations fail closed when the anchor cannot be read, returns an invalid value, or exceeds the local counter (`Offline queue rollback detected`), including when the counter record was deleted. A counter that has been changed or cannot be authenticated is rejected. A larger local counter is pushed to the anchor during these checks. If the host anchor is unavailable, subsequent reads and writes can fail until it recovers. Writers in other tabs that advance the counter first cause an internal retry with jittered backoff; a write fails only after 32 attempts. If `advance` fails after a local commit, the change stays committed, `hasPendingRollbackAnchor()` returns true, and later writes or `syncRollbackAnchor()` retry. Until the floor catches up, a rollback to a state at or after the old floor is not detected. Every queue instance for a partition must configure the anchor; an instance without it writes without advancing the counter. Generated runtimes also accept `rollbackAnchor` in their host configuration. They expose async `hasPendingRollbackAnchor()` and `syncRollbackAnchor()` methods, which check the current identity; hosts must monitor and retry pending advancement. If identity changes during synchronization, the method rejects even though an already-started anchor update cannot be undone.
 
@@ -108,6 +108,65 @@ Retries use the same external idempotency key and occur no more than once per po
 Generated runtimes optionally expose explicit recovery through two host callbacks. `confirmAbandoned(item, scope)` must authorize the actor and establish that the previous dispatcher has stopped; only a `true` result permits `runtime.recoverAbandoned(id, version)` to move a running claim to uncertain. `verifyOutcome(item, scope)` must independently authorize the actor and verify the external operation using its stable idempotency key. `runtime.verifyUncertain(id, version)` accepts only `applied`, `not_applied`, or `unknown`: applied marks success, not_applied returns the item to pending, and unknown leaves it uncertain. Both methods check identity around the host callback and use the supplied version to fence competing changes. These callbacks are opt-in and must not infer safety merely from a closed tab or elapsed time; the host owns provider evidence, authorization and audit. A lost response requires re-reading the queue, and verification does not cancel another dispatcher or provide atomicity with the external provider.
 
 To expose these actions in the optional history view, pass `{onAbandoned: (id, version) => runtime.recoverAbandoned(id, version), onVerify: (id, version) => runtime.verifyUncertain(id, version)}` to `runtime.mountHistory`. The view offers the first action only for running entries and the second only for uncertain entries, and refreshes after each action. After verification it reports the refreshed state, including when the outcome remains uncertain. A failed or lost response asks the operator to refresh and check the state. Disposing the view prevents further UI updates but cannot cancel an action already started. The host must provide the callbacks and the confirmation and verification policies described above; merely displaying a button does not establish that recovery is safe.
+
+### When a browser loses its data, or gets older data back
+
+Browsers delete what sites have stored when they need space, and a phone that is set up from a backup can bring back an older copy. A queue without `rollbackAnchor` notices neither. After a loss it opens empty. After a restore it holds older work, some of which has been sent since, and the worker sends that again.
+
+| | Chrome and other Chromium browsers | Safari, and iOS apps with a `WKWebView` |
+| --- | --- | --- |
+| Data is evicted when | less than 2 GB of the disk is free, or less than a tenth of a disk below 20 GB | all sites together use more than 80 % of the disk, or 20 % in an app that is not a browser |
+| Which sites lose it first | those that were not used for longest, even while they are open | those that were not used for longest and are not open |
+| What they lose | IndexedDB, Cache Storage, service workers and files | the same, and `localStorage` |
+| What stays | `localStorage` and cookies | cookies |
+| `navigator.storage.persist()` prevents it for | installed sites, and the ten that matter most among those that are bookmarked, much used or allowed to send notifications | web apps on the Home Screen, and sites that the app or a device manager has named |
+| A backup of the phone holds | nothing of Chrome's sites, but all website data of an app with a WebView, unless the app excludes it | the data of each site, from its second day on |
+
+These are the rules in the source code of Chromium and WebKit on 2026-12-24. Chromium evicts nothing while all sites together use less than half of the space that is missing. Safari has one more rule: it deletes the same data of a site on which nobody has tapped, clicked or typed for some time, counted in days on which the browser was used. By [WebKit's policy](https://webkit.org/tracking-prevention/) these are seven days, in that source code 30, and web apps on the Home Screen are exempt. Such rules can change, and people can also delete the data themselves.
+
+`createDeviceRollbackAnchor` notices both, and the app still works without a connection. It keeps the floor in two places. The one in the browser shows even without a connection that the databases were evicted. The one on your server shows everything else, as soon as there is a connection and before anything is sent:
+
+```js
+import { EncryptedBrowserQueue } from '@app-mixer/web/offline';
+import { createDeviceRollbackAnchor } from '@app-mixer/web/offline-floor';
+
+const rollbackAnchor = createDeviceRollbackAnchor({
+  name: `queue ${accountId}`, // another name for every store and every account
+  async read() {
+    const answer = await ask('/floors/queue');
+    return answer && (await answer.json()).counter;
+  },
+  advance: counter => ask('/floors/queue', { method: 'PUT', body: JSON.stringify({ counter }) })
+});
+const queue = await EncryptedBrowserQueue.open({ ...options, rollbackAnchor });
+
+/** The answer of the server, or undefined without a connection. */
+async function ask(path, options) {
+  if (!navigator.onLine) return undefined;
+  let answer;
+  try {
+    answer = await fetch(path, { ...options, signal: AbortSignal.timeout(5000) });
+  } catch {
+    return undefined;
+  }
+  if (!answer.ok) throw Error(`The server refused the floor: ${answer.status}`);
+  return answer;
+}
+```
+
+- **Without a connection `read` and `advance` return `undefined`**, and the queue works with the floor on the device. If `read` throws, the queue stays closed. Once the server has answered, and `advance` returns a true value whenever the server has the new counter, the anchor does not ask again while the page is open. The floor on the device is in `localStorage`, so the anchor works in a page, but not in a web worker or service worker.
+- **The server keeps the highest counter of each device for each store**, 0 for a new device. To recognise the device it needs a name that an eviction leaves: a cookie that the server itself has set (`HttpOnly`, with a long `Max-Age`), or in an app a name that the app keeps outside the page.
+- **In an Android app with a WebView, write the cookies to the disk when the app goes to the background**, with `CookieManager.getInstance().flush()` in `onPause()`. The WebView by itself does so half a minute or more after a change, and Android can end the app before that. Then the device comes back without its name, the server takes it for a new one, and an older copy stays unnoticed.
+- **Do not replace the anchor by the higher one of two counters.** An older copy that works on without a connection soon has a higher counter than the server knows, and would pass. The anchor therefore also remembers, beside the queue, what it has told the server. A floor that it does not remember comes from data that the device no longer has.
+
+The publication cache and the stores of a generated app take the same anchor, each with a name of its own. A generated app has the function in `offline-floor.js`. Its [request identities and generations](#rollback-anchor-for-identity-and-generation-stores) compare the floor when they are opened, not at every use, so call their `syncRollbackAnchor()` when the connection comes back.
+
+After `Offline queue rollback detected` the queue sends nothing, and the app has to decide what happens, best together with the person who uses it. In both cases the server first gives the device a new name and keeps the old floor, so that it also recognises a backup from before the decision. Then the app calls `rollbackAnchor.reset()` and:
+
+- **goes on with what is there**, by opening the queue again. Operations that were sent before are sent once more with their first idempotency key, so a server that keeps the keys does not repeat their effect.
+- **or starts again**, by deleting the database first, and fetching the publication or provisioning the device again.
+
+Either way, work that was queued before the eviction or after the backup, and not sent, is lost. The floor shows that something is missing, but not what, so say so. Sending work as soon as there is a connection, and asking for `navigator.storage.persist()`, make such a loss less likely.
 
 ## Rotating a browser queue key
 
@@ -245,8 +304,8 @@ Change a stored format only together with a new retained build of the client tha
 
 ## Rollback anchor for identity and generation stores
 
-`createPersistentOfflineRequestKeys` and `createSharedOfflineIdentityStore` accept the same `rollbackAnchor: {read, advance}` as the queue. Without it they behave as before. With it, each store keeps a change counter and a SHA-256 digest of all its rows in a `rollback-anchor` record. A write reads every row and the counter and checks the digest. It then commits the row change and the next counter together, and only if the counter is still the one it read; otherwise it retries, up to 32 attempts. Every row change advances the counter, including a reset, restore or new generation. Repeat lookups that find a matching row do not write. Opening fails with `Offline request identity rollback detected` (or `Offline shared identity rollback detected`) when the anchor cannot be read, returns something other than a nonnegative safe integer, or holds a floor above the local counter, including when the counter record was deleted. A row that no longer matches the digest fails with `... tampering detected`. Lookups check it, as well as opening and every write. A larger local counter is pushed to the anchor at opening and after each write. If `advance` fails, the write stays committed, `hasPendingRollbackAnchor()` returns true, and the next write or `syncRollbackAnchor()` retries.
+`createPersistentOfflineRequestKeys` and `createSharedOfflineIdentityStore` accept the same `rollbackAnchor: {read, advance}` as the queue. Without it they behave as before. With it, each store keeps a change counter and a SHA-256 digest of all its rows in a `rollback-anchor` record. A write reads every row and the counter and checks the digest. It then commits the row change and the next counter together, and only if the counter is still the one it read; otherwise it retries, up to 32 attempts. Every row change advances the counter, including a reset, restore or new generation. Repeat lookups that find a matching row do not write. Opening fails with `Offline request identity rollback detected` (or `Offline shared identity rollback detected`) when the anchor cannot be read, returns something other than a nonnegative safe integer, or holds a floor above the local counter, including when the counter record was deleted. A row that no longer matches the digest fails with `... tampering detected`. Lookups check it, as well as opening and every write. A larger local counter is pushed to the anchor at opening and after each write. If `advance` fails, the write stays committed, `hasPendingRollbackAnchor()` returns true, and the next write or `syncRollbackAnchor()` retries. `syncRollbackAnchor()` also compares the floor again and closes the store if that is above the local counter. Call it when the connection comes back, if the anchor lets the store open without one ([`createDeviceRollbackAnchor`](#when-a-browser-loses-its-data-or-gets-older-data-back)).
 
-This catches the case the stores could not before. A restored older profile would give a new intent an old request key, which the server would treat as a request it had already handled, or would silently lose a device's generation fence. The first anchored open of a database written without an anchor adopts its rows as they are, but only while the host floor is zero. Use one floor per store, scoped to the same tenant, application and principal, and kept outside the browser profile. The queue's floor is separate. Every instance for a database must configure the anchor; an unanchored write makes anchored instances report tampering.
+This catches the case the stores could not before. A restored older profile would give a new intent an old request key, which the server would treat as a request it had already handled, or would silently lose a device's generation fence. The first anchored open of a database written without an anchor adopts its rows as they are, but only while the host floor is zero. Use one floor per store and device, scoped to the same tenant, application and principal, and kept outside the browser profile. The queue's floor is separate. Every instance for a database must configure the anchor; an unanchored write makes anchored instances report tampering.
 
 These stores hold no key, so the counter and digest are not authenticated. They detect a restored or partly restored copy of browser storage, not deliberate edits by code that can write the database and recompute the digest; that code is already outside the threat model. Each write and each lookup reads every row, so the cost grows with the number of slots.

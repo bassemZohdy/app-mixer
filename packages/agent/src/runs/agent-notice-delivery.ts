@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import type { AgentRunScope } from './durable-runs.js';
-import { openDatabase } from '@app-mixer/shared';
+import { installSchema, openDatabase } from '@app-mixer/shared';
 import { isIdentifier } from '../validation.js';
 import { AgentError } from '../errors.js';
 
@@ -62,7 +62,8 @@ export class SqliteAgentNoticeDelivery {
     try {
       this.db.exec('PRAGMA busy_timeout=5000');
       if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_notices'").get()) throw Error('Notice inbox unavailable');
-      this.db.exec(`
+      installSchema(this.db, () =>
+        this.db.exec(`
    CREATE TABLE IF NOT EXISTS agent_notice_deliveries (id INTEGER PRIMARY KEY AUTOINCREMENT,tenant_id TEXT NOT NULL,agent_id TEXT NOT NULL,notice_id INTEGER NOT NULL,destination_id TEXT NOT NULL,
      idempotency_key TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('pending','sending','uncertain','delivered')),attempts INTEGER NOT NULL,revision INTEGER NOT NULL,UNIQUE(tenant_id,agent_id,
        notice_id,destination_id));
@@ -73,7 +74,8 @@ export class SqliteAgentNoticeDelivery {
        'Delivery events are immutable'); END;
    CREATE TRIGGER IF NOT EXISTS notice_delivery_events_no_update BEFORE UPDATE ON agent_notice_delivery_events BEGIN SELECT RAISE(ABORT,'Delivery events are immutable'); END;
    CREATE TRIGGER IF NOT EXISTS notice_delivery_events_no_delete BEFORE DELETE ON agent_notice_delivery_events BEGIN SELECT RAISE(ABORT,'Delivery events are immutable'); END;
-  `);
+  `)
+      );
     } catch (error) {
       this.db.close();
       throw error;

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { CapabilityRegistry, type InvocationContext } from './capabilities.js';
 import { checkKey, dataCopy, type DataScope } from './data-provider.js';
-import { openDatabase } from '@app-mixer/shared';
+import { installSchema, openDatabase } from '@app-mixer/shared';
 import { AppMixerError } from './errors.js';
 import { assertSchemaSupported, recordSchemaVersion } from './schema-version.js';
 
@@ -25,8 +25,7 @@ export class SqliteStagedOperations {
   constructor(path: string) {
     this.db = openDatabase(path);
     try {
-      this.db.exec('PRAGMA busy_timeout=5000; BEGIN IMMEDIATE');
-      try {
+      installSchema(this.db, () => {
         assertSchemaSupported(this.db, 'staged_operations', 2);
         this.db.exec(`CREATE TABLE IF NOT EXISTS staged_business_operations (
           tenant_id TEXT NOT NULL, application_id TEXT NOT NULL, id TEXT NOT NULL,
@@ -55,11 +54,7 @@ export class SqliteStagedOperations {
         this.db.exec('CREATE INDEX IF NOT EXISTS staged_status_listing ON staged_business_operations(tenant_id,application_id,operation_id,status,id)');
         this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS staged_request_keys ON staged_business_operations(tenant_id,application_id,request_key) WHERE request_key IS NOT NULL');
         recordSchemaVersion(this.db, 'staged_operations', 2);
-        this.db.exec('COMMIT');
-      } catch (error) {
-        this.db.exec('ROLLBACK');
-        throw error;
-      }
+      });
     } catch (error) {
       this.db.close();
       throw error;

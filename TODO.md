@@ -17,11 +17,6 @@
   - Links: Ref: docs/plans/evidence-lane.md#task-025 · Lane: evidence
   - State: next: measure in production
 
-- [ ] **TASK-026** · P2 · mid · Close the internal data provider and staged transaction evidence gaps (legacy P2-03)
-  - Done when: every Still-to-prove box of P2-03 in docs/acceptance-checklists.md is checked with attached evidence; `node --test packages/cli/test/process-files.test.mjs`
-  - Links: Ref: docs/plans/evidence-lane.md#task-026 · Lane: evidence
-  - State: next: the provider sandbox
-
 - [ ] **TASK-027** · P2 · mid · Close the offline-first queue evidence gaps (legacy P2-04)
   - Done when: every Still-to-prove box of P2-04 in docs/acceptance-checklists.md is checked with attached evidence; `node --test packages/cli/test/process-files.test.mjs`
   - Links: Ref: docs/plans/evidence-lane.md#task-027 · Lane: evidence
@@ -30,7 +25,7 @@
 - [ ] **TASK-028** · P2 · mid · Close the schema migration, rollback and promotion evidence gaps (legacy P2-05)
   - Done when: every Still-to-prove box of P2-05 in docs/acceptance-checklists.md is checked with attached evidence; `node --test packages/cli/test/process-files.test.mjs`
   - Links: Ref: docs/plans/evidence-lane.md#task-028 · Lane: evidence
-  - State: next: the two production boxes
+  - State: next: production authorization of promotion
 
 - [ ] **TASK-029** · P2 · mid · Close the persistent-agent entity and manifest evidence gaps (legacy P2-06)
   - Done when: every Still-to-prove box of P2-06 in docs/acceptance-checklists.md is checked with attached evidence; `node --test packages/cli/test/process-files.test.mjs`
@@ -45,17 +40,17 @@
 - [ ] **TASK-031** · P2 · mid · Close the event, webhook and scheduler activation evidence gaps (legacy P2-08)
   - Done when: every Still-to-prove box of P2-08 in docs/acceptance-checklists.md is checked with attached evidence; `node --test packages/cli/test/process-files.test.mjs`
   - Links: Ref: docs/plans/evidence-lane.md#task-031 · Lane: evidence
-  - State: next: one provider account at a time, in the order of docs/agent-event-ingress.md#supported-providers
+  - State: next: a test account with any of the nine providers that have not delivered yet (named in the plan)
 
 - [ ] **TASK-032** · P2 · mid · Close the action intent and outcome journal evidence gaps (legacy P2-09)
   - Done when: every Still-to-prove box of P2-09 in docs/acceptance-checklists.md is checked with attached evidence; `node --test packages/cli/test/process-files.test.mjs`
   - Links: Ref: docs/plans/evidence-lane.md#task-032 · Lane: evidence
-  - State: next: the provider conformance runs
+  - State: next: the owner names the providers the agents may call
 
 - [ ] **TASK-033** · P2 · mid · Close the configurable memory adapter evidence gaps (legacy P2-10)
   - Done when: every Still-to-prove box of P2-10 in docs/acceptance-checklists.md is checked with attached evidence; `node --test packages/cli/test/process-files.test.mjs`
   - Links: Ref: docs/plans/evidence-lane.md#task-033 · Lane: evidence
-  - State: next: the owner reviews docs/agent-memory.md#draft-evaluation-set
+  - State: next: the owner decides on docs/plans/memory-evaluation-review.md
 
 - [ ] **TASK-034** · P2 · mid · Close the identity, authorization, audit and isolation evidence gaps (legacy P3-01)
   - Done when: every Still-to-prove box of P3-01 in docs/acceptance-checklists.md is checked with attached evidence; `node --test packages/cli/test/process-files.test.mjs`

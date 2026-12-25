@@ -218,6 +218,28 @@ test('retrieval evaluation snapshots inputs before asynchronous embedding', asyn
   }
 });
 
+test('FEAT-054 the embedder learns whether a text is a memory or a question, which many models embed differently', async () => {
+  const s = setup(),
+    seen = [];
+  try {
+    const embed = async (...args) => {
+        seen.push(args);
+        return [1, 0];
+      },
+      semantic = new AgentSemanticMemory(s.memory, { modelId: 'model-v2', dimensions: 2, embed });
+    await semantic.put(admin, scope, 'x', 'apple notes', options);
+    await semantic.search(admin, scope, 'apple');
+    await semantic.searchHybrid(admin, scope, 'pear');
+    assert.deepEqual(seen, [
+      ['apple notes', 'document'],
+      ['apple', 'query'],
+      ['pear', 'query']
+    ]);
+  } finally {
+    s.memory.close();
+  }
+});
+
 test('authorization is checked before sending text to the embedding provider', async () => {
   const s = setup();
   try {

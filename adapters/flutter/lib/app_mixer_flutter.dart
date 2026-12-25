@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/material.dart';
+import 'src/layout.dart';
 
 const appMixerCatalog = 'https://raw.githubusercontent.com/bassemZohdy/app-mixer/main/packages/web/catalog/v1/catalog.json';
 const basicCatalog = 'https://a2ui.org/specification/v0_9_1/catalogs/basic/catalog.json';
@@ -190,11 +191,13 @@ class FlutterComponentRegistry {
 }
 
 class NativeNode {
-  const NativeNode(this.id, this.kind, this.children, {this.text, this.variant, this.justify, this.align, this.label, this.value, this.bindingPath, this.progress, this.max, this.extensionProps}) : _renderChildren=null;
-  const NativeNode._(this.id,this.kind,this.children,{this.text,this.variant,this.justify,this.align,this.label,this.value,this.bindingPath,this.progress,this.max,this.extensionProps,List<NativeNode>? renderChildren}) : _renderChildren=renderChildren;
+  const NativeNode(this.id, this.kind, this.children, {this.text, this.variant, this.justify, this.align, this.label, this.value, this.bindingPath, this.progress, this.max, this.extensionProps}) : _renderChildren=null,_grows=false;
+  const NativeNode._(this.id,this.kind,this.children,{this.text,this.variant,this.justify,this.align,this.label,this.value,this.bindingPath,this.progress,this.max,this.extensionProps,List<NativeNode>? renderChildren,bool grows=false}) : _renderChildren=renderChildren,_grows=grows;
   final String id, kind;
   final List<NativeNode> children;
   final List<NativeNode>? _renderChildren;
+  /// Whether this is, or contains, a control that takes the free width of a row.
+  final bool _grows;
   final String? text, variant, justify, align, label, value, bindingPath;
   final double? progress, max;
   final Map<String, dynamic>? extensionProps;
@@ -314,20 +317,13 @@ class FlutterSurfaceStore {
   NativeNode? _root(Map<String, Map<String, dynamic>> components, dynamic data) {
     if (!components.containsKey('root')) return null;
     var count = 0;
-    NativeNode? visit(String id, Set<String> ancestors, int intrinsicDepth, bool tightWidth, bool tightHeight, bool inButton) {
+    NativeNode? visit(String id, Set<String> ancestors, bool inButton) {
       if (++count > 5000) throw FormatException('Component tree too large');
       final c = components[id]; if (c == null) return NativeNode._(id,'__placeholder',const []);
       if (inButton && (c['component']=='Button' || c['component']=='TextField')) throw FormatException('Interactive component inside button');
       if (ancestors.contains(id) || ancestors.length >= 100) throw FormatException('Cyclic or deeply nested components');
       final next = {...ancestors, id};
       final type=c['component'];
-      final stretch=(type=='Column'||type=='Row')&&(c['align']==null||c['align']=='stretch');
-      // Only loose cross-axis constraints need intrinsic measurement. Tight stretch
-      // constraints from a parent can be forwarded without another intrinsic pass.
-      final needsIntrinsic=stretch&&((type=='Column'&&!tightWidth)||(type=='Row'&&!tightHeight));
-      final nextIntrinsicDepth=intrinsicDepth+(needsIntrinsic?1:0);
-      if(nextIntrinsicDepth>4) throw FormatException('Too many nested intrinsic stretch layouts');
-      final childTightWidth=type=='Column'&&stretch, childTightHeight=type=='Row'&&stretch;
       final ids = c['component'] == 'Card' || c['component'] == 'Button' ? [c['child'] as String] : c['component'] == 'Column' || c['component'] == 'Row' ? List<String>.from(c['children'] as List) : <String>[];
       final rawText=c['component']=='Text' ? c['text'] : null; final bound = rawText is String ? rawText : rawText is Map ? _read(data, rawText['path'] as String) : null;
       final field=c['component']=='TextField' ? _read(data,(c['value'] as Map)['path'] as String) : null;
@@ -336,10 +332,10 @@ class FlutterSurfaceStore {
       final rawProgress=c['component']=='Progress'&&c['value'] is Map ? _read(data,(c['value'] as Map)['path'] as String) : null;
       final isExtension=_extensions.containsKey(c['component']);
       final props=isExtension ? (_object(_copy(c))..remove('id')..remove('component')) : null;
-      final renderChildren=ids.map((child) => visit(child, next, nextIntrinsicDepth, childTightWidth, childTightHeight, inButton || type=='Button')).whereType<NativeNode>().toList();
-      return NativeNode._(id, c['component'] as String, renderChildren.where((child)=>child.kind!='__placeholder').toList(), text: c['component']=='Text' ? _displayText(bound) : null, label: (c['component']=='TextField'||c['component']=='Progress') ? c['label'] as String : null, value: c['component']=='TextField' ? (field is String ? field : '') : null, bindingPath:c['component']=='TextField' ? (c['value'] as Map)['path'] as String : null, progress: rawProgress is num && rawProgress.isFinite ? rawProgress.toDouble().clamp(0.0,progressMax).toDouble() : null, max: definedMax, variant: isExtension ? null : c['variant'] as String?, justify: isExtension ? null : c['justify'] as String?, align: isExtension ? null : c['align'] as String?, extensionProps:props,renderChildren:renderChildren);
+      final renderChildren=ids.map((child) => visit(child, next, inButton || type=='Button')).whereType<NativeNode>().toList();
+      return NativeNode._(id, c['component'] as String, renderChildren.where((child)=>child.kind!='__placeholder').toList(), text: c['component']=='Text' ? _displayText(bound) : null, label: (c['component']=='TextField'||c['component']=='Progress') ? c['label'] as String : null, value: c['component']=='TextField' ? (field is String ? field : '') : null, bindingPath:c['component']=='TextField' ? (c['value'] as Map)['path'] as String : null, progress: rawProgress is num && rawProgress.isFinite ? rawProgress.toDouble().clamp(0.0,progressMax).toDouble() : null, max: definedMax, variant: isExtension ? null : c['variant'] as String?, justify: isExtension ? null : c['justify'] as String?, align: isExtension ? null : c['align'] as String?, extensionProps:props,renderChildren:renderChildren,grows:type=='TextField'||type=='Progress'||(type!='Button'&&renderChildren.any((child)=>child._grows)));
     }
-    return visit('root', {}, 0, true, false, false);
+    return visit('root', {}, false);
   }
 }
 
@@ -380,22 +376,24 @@ class _AppMixerA2UIState extends State<AppMixerA2UI> {
   @override
   Widget build(BuildContext context) {
     final store=_store, generation=_generation;
-    return Column(children: store.views().map((surface){
+    return Column(crossAxisAlignment:CrossAxisAlignment.start,children: store.views().map((surface){
       final root=surface.root;
       final Widget content;
       if(root==null) {content=const SizedBox.shrink();}
       else {
-        final rendered=_widget(root,surface,store,generation,'root',true,false,false);
+        final rendered=_widget(root,surface,store,generation,'root',true,false);
         content=['Column','Row','Card'].contains(root.kind) ? SizedBox(width:double.infinity,child:rendered) : rendered;
       }
       return KeyedSubtree(key:ObjectKey(surface._identity),child:content);
     }).toList());
   }
-  Widget _widget(NativeNode node, SurfaceView surface, FlutterSurfaceStore store, int generation, String path, bool tightWidth, bool tightHeight, bool inButton) {
+  Widget _widget(NativeNode node, SurfaceView surface, FlutterSurfaceStore store, int generation, String path, bool tightWidth, bool inButton) {
     if(node.kind=='__placeholder') return const SizedBox.shrink();
     final extension=store._extensions[node.kind];
     if (extension!=null) return extension.builder(context, _object(_copy(node.extensionProps)));
     if (node.kind == 'Text') {
+      // As in the browser, a text without content takes no room, and is no heading without a name.
+      if ((node.text ?? '').isEmpty) return const SizedBox.shrink();
       final theme = Theme.of(context).textTheme;
       final size = switch (node.variant) {
         'h1' => 32.0,
@@ -410,41 +408,44 @@ class _AppMixerA2UIState extends State<AppMixerA2UI> {
       final style = (theme.bodyMedium ?? const TextStyle()).copyWith(fontSize: size, fontWeight: headingLevel != null ? FontWeight.bold : null);
       return Semantics(header: headingLevel != null && !inButton, headingLevel:inButton ? null : headingLevel, child: Text(node.text ?? '', style: style));
     }
-    final stretch=(node.kind=='Column'||node.kind=='Row')&&(node.align==null||node.align=='stretch');
-    final childTightWidth=node.kind=='Column'&&stretch, childTightHeight=node.kind=='Row'&&stretch;
+    final stretch=node.align==null||node.align=='stretch';
+    // Whether each child is given its width, so that a stretched column need not measure its content first.
+    final childTightWidth=node.kind=='Row' || (node.kind=='Column' ? stretch : node.kind=='Card' && tightWidth);
     final children=<Widget>[], occurrences=<String,int>{};
     for (final child in node._renderChildren ?? node.children) {
       final occurrence=occurrences.update(child.id,(value)=>value+1,ifAbsent:()=>0);
       final childPath='$path${child.id.length}:${child.id}:$occurrence;';
-      final rendered=_widget(child,surface,store,generation,childPath,childTightWidth,childTightHeight,inButton || node.kind=='Button');
+      final rendered=_widget(child,surface,store,generation,childPath,childTightWidth,inButton || node.kind=='Button');
       // Keep standalone row text separate from nearby control labels.
       final accessibleChild=node.kind=='Row' && child.kind=='Text' && !inButton ? Semantics(container:true,child:rendered) : rendered;
-      final layoutChild=node.kind=='Row' && ['Text','Button','TextField','Progress','Column','Row','Card'].contains(child.kind) ? Flexible(fit:FlexFit.loose,child:accessibleChild) : child.kind=='__placeholder'&&node.kind=='Row' ? SizedBox(width:0,child:accessibleChild) : child.kind=='__placeholder'&&node.kind=='Column' ? SizedBox(height:0,child:accessibleChild) : accessibleChild;
+      // An extension may not know its width before its layout, so a row lets it take what it needs.
+      final layoutChild=node.kind!='Row' ? accessibleChild : RowSlot(kind:store._extensions.containsKey(child.kind) ? RowSlotKind.fixed : child._grows ? RowSlotKind.grows : RowSlotKind.shrinks,child:accessibleChild);
       // Preserve child state when another referenced component arrives or the order changes.
       children.add(KeyedSubtree(key:ValueKey((child.id,occurrence)),child:layoutChild));
     }
-    if (node.kind == 'TextField') return _BoundTextField(key:ValueKey((surface.id,path,node.id,node.bindingPath)),label:node.label ?? '',value:node.value ?? '',multiline:node.variant=='longText',onChanged:(value){
+    if (node.kind == 'TextField') return NaturalWidth(child:_BoundTextField(key:ValueKey((surface.id,path,node.id,node.bindingPath)),label:node.label ?? '',value:node.value ?? '',multiline:node.variant=='longText',onChanged:(value){
       if (!mounted || generation!=_generation || !identical(store,_store)) return;
       try {store.writeField(surface.id,node.id,surface.revision,value);setState(() {});} catch(error){widget.onError(error);}
-    });
+    }));
     if (node.kind == 'Progress') {
       final max = node.max ?? 100.0;
       final value = node.progress == null ? null : (node.progress! / max).clamp(0.0, 1.0).toDouble();
-      return Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      return NaturalWidth(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
         ExcludeSemantics(child:Text(node.label ?? '')),
         LinearProgressIndicator(value: value, minHeight: 4, semanticsLabel: node.label),
-      ]);
+      ]));
     }
     if (node.kind == 'Button') return TextButton(onPressed:widget.onAction==null ? null : (){
       if (!mounted || generation!=_generation || !identical(store,_store) || widget.onAction==null) return;
       try {widget.onAction!(store.action(surface.id,node.id,surface.revision));} catch(error){widget.onError(error);}
     },child:children.isEmpty ? const SizedBox.shrink() : children.first);
-    if (node.kind == 'Card') return SizedBox(child:children.isEmpty ? const SizedBox.shrink() : children.first);
+    // A card can be stretched to the height of its row, but like a section in the browser it does not stretch its content.
+    if (node.kind == 'Card') return ConstraintsTransformBox(constraintsTransform:ConstraintsTransformBox.heightUnconstrained,alignment:AlignmentDirectional.topStart,child:children.isEmpty ? const SizedBox.shrink() : children.first);
     final main = {'start':MainAxisAlignment.start,'center':MainAxisAlignment.center,'end':MainAxisAlignment.end,'spaceBetween':MainAxisAlignment.spaceBetween,'spaceAround':MainAxisAlignment.spaceAround,'spaceEvenly':MainAxisAlignment.spaceEvenly}[node.justify] ?? MainAxisAlignment.start;
     final cross = {'start':CrossAxisAlignment.start,'center':CrossAxisAlignment.center,'end':CrossAxisAlignment.end,'stretch':CrossAxisAlignment.stretch}[node.align] ?? CrossAxisAlignment.stretch;
-    final layout = node.kind == 'Row' ? Row(mainAxisSize:MainAxisSize.min,mainAxisAlignment:main,crossAxisAlignment:cross,children:children) : Column(mainAxisSize:MainAxisSize.min,mainAxisAlignment:main,crossAxisAlignment:cross,children:children);
-    if(cross!=CrossAxisAlignment.stretch || (node.kind=='Row' ? tightHeight : tightWidth)) return layout;
-    return node.kind=='Row' ? IntrinsicHeight(child:layout) : IntrinsicWidth(child:layout);
+    if (node.kind == 'Row') return ShrinkingRow(justify:main,align:cross,children:children);
+    final column=Column(mainAxisSize:MainAxisSize.min,mainAxisAlignment:main,crossAxisAlignment:cross,children:children);
+    return stretch && !tightWidth ? FitContent(child:column) : column;
   }
 }
 

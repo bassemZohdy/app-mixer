@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { type AgentRunScope } from './durable-runs.js';
-import { openDatabase } from '@app-mixer/shared';
+import { installSchema, openDatabase } from '@app-mixer/shared';
 import { isIdentifier } from '../validation.js';
 import { AgentError } from '../errors.js';
 
@@ -84,7 +84,8 @@ export class SqliteAgentActionJournal {
     this.clock = options.clock ?? Date.now;
     this.db = openDatabase(path);
     try {
-      this.db.exec(`PRAGMA busy_timeout=5000;
+      installSchema(this.db, () =>
+        this.db.exec(`PRAGMA busy_timeout=5000;
    CREATE TABLE IF NOT EXISTS agent_action_journal (
     tenant_id TEXT NOT NULL,agent_id TEXT NOT NULL,run_id TEXT NOT NULL,action_id TEXT NOT NULL,operation_id TEXT NOT NULL,
     input_json TEXT NOT NULL,input_hash TEXT NOT NULL,idempotency_key TEXT NOT NULL UNIQUE,status TEXT NOT NULL,
@@ -100,7 +101,8 @@ export class SqliteAgentActionJournal {
    CREATE TRIGGER IF NOT EXISTS agent_action_reconciliations_no_replace BEFORE INSERT ON agent_action_reconciliations WHEN NEW.id>0 AND EXISTS(SELECT 1 FROM agent_action_reconciliations WHERE 
      id=NEW.id) BEGIN SELECT RAISE(ABORT,'Action reconciliation records are immutable'); END;
    CREATE TRIGGER IF NOT EXISTS agent_action_reconciliations_no_update BEFORE UPDATE ON agent_action_reconciliations BEGIN SELECT RAISE(ABORT,'Action reconciliation records are immutable'); END;
-   CREATE TRIGGER IF NOT EXISTS agent_action_reconciliations_no_delete BEFORE DELETE ON agent_action_reconciliations BEGIN SELECT RAISE(ABORT,'Action reconciliation records are immutable'); END;`);
+   CREATE TRIGGER IF NOT EXISTS agent_action_reconciliations_no_delete BEFORE DELETE ON agent_action_reconciliations BEGIN SELECT RAISE(ABORT,'Action reconciliation records are immutable'); END;`)
+      );
     } catch (error) {
       this.db.close();
       throw error;

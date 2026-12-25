@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { checkPromotionPackage, createPromotionPackage, validEnvironment } from './promotion.js';
 import { checkPromotionEvidence, type PromotionSignatureEvidence } from './signed-promotion.js';
 import { ApplicationStore, validate, enforcePublicationGuard, definitionSha256, type ApplicationDefinition, type Patch, type PublicationGuard, type PublicationProvenance } from './index.js';
-import { openDatabase } from '@app-mixer/shared';
+import { installSchema, openDatabase } from '@app-mixer/shared';
 import { AppMixerError } from './errors.js';
 import { validatePublishable } from './component-validation.js';
 
@@ -23,8 +23,16 @@ export class SqliteApplicationStore {
     this.id = initial.id;
     this.db = openDatabase(path);
     try {
-      this.db.exec(`
-        PRAGMA busy_timeout = 5000;
+      this.db.exec('PRAGMA busy_timeout = 5000');
+      installSchema(this.db, () => this.installSchema(initial));
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
+  }
+
+  private installSchema(initial: ApplicationDefinition): void {
+    this.db.exec(`
         CREATE TABLE IF NOT EXISTS application_drafts (
           app_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, definition TEXT NOT NULL
         );
@@ -72,11 +80,7 @@ export class SqliteApplicationStore {
         CREATE TRIGGER IF NOT EXISTS publications_no_delete BEFORE DELETE ON application_publications
           BEGIN SELECT RAISE(ABORT, 'Published versions are immutable'); END;
       `);
-      this.db.prepare('INSERT OR IGNORE INTO application_drafts VALUES (?, ?, ?)').run(this.id, initial.revision, JSON.stringify(initial));
-    } catch (error) {
-      this.db.close();
-      throw error;
-    }
+    this.db.prepare('INSERT OR IGNORE INTO application_drafts VALUES (?, ?, ?)').run(this.id, initial.revision, JSON.stringify(initial));
   }
 
   close(): void {

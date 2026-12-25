@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { actionJSON, hadNoEffect, type AgentAction, type ActionVerification, type ActionVerificationRequest } from '../runs/action-journal.js';
+import { actionJSON, hadNoEffect, markNoEffect, type AgentAction, type ActionVerification, type ActionVerificationRequest } from '../runs/action-journal.js';
 import type { AgentRunScope, AgentRunStatus, DurableAgentRun } from '../runs/durable-runs.js';
 import { AgentError } from '../errors.js';
 import { isIdentifier, isNonNegativeInteger } from '../validation.js';
@@ -642,8 +642,9 @@ export class PostgresAgentActionJournal {
     const serialized = actionJSON(input),
       hash = createHash('sha256').update(serialized).digest('hex');
     await this.check();
+    const asked = performance.now();
     const prepared = await this.transaction(async query => {
-      await this.lockRun(query, 'lease');
+      const run = await this.lockRun(query, 'lease');
       let row = await this.row(query, actionId, true);
       if (!row) {
         await query("INSERT INTO app_mixer_agent_actions VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'ready',0,$9,NULL)", [...this.args(), actionId, operationId, serialized, hash, randomUUID(), maxAttempts]);
@@ -651,16 +652,18 @@ export class PostgresAgentActionJournal {
         await this.anchor?.advance(row);
       }
       if (row.operation_id !== operationId || row.input_hash !== hash || row.input_json !== serialized || Number(row.max_attempts) !== maxAttempts) throw Error('Action identity conflict');
-      if (row.status === 'succeeded') return { cached: true, result: String(row.result_json), key: String(row.idempotency_key) };
+      if (row.status === 'succeeded') return { cached: true, result: String(row.result_json), key: String(row.idempotency_key), leaseMs: 0 };
       if (row.status !== 'ready' || Number(row.attempts) >= maxAttempts) throw Error('Action requires reconciliation');
       await this.update(query, "UPDATE app_mixer_agent_actions SET status='dispatching',attempts=attempts+1 WHERE tenant_id=$1 AND agent_id=$2 AND run_id=$3 AND action_id=$4", [
         ...this.args(),
         actionId
       ]);
-      return { cached: false, result: '', key: String(row.idempotency_key) };
+      return { cached: false, result: '', key: String(row.idempotency_key), leaseMs: Number(run.lease_until) - Number(run.now) };
     });
     if (prepared.cached) return JSON.parse(prepared.result);
     try {
+      // The answer can come long after the commit, for example when a network partition heals, and another node may have repeated this action by then.
+      if (performance.now() - asked >= prepared.leaseMs) throw markNoEffect(Error('Action lease unavailable'));
       const result = actionJSON(await dispatch(JSON.parse(serialized), prepared.key));
       await this.transaction(async query => {
         await this.lockRun(query, 'lease');

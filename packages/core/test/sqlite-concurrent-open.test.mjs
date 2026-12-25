@@ -3,10 +3,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
+import { Worker } from 'node:worker_threads';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as core from '../dist/index.js';
+import { walCommits } from '../../shared/test/fixtures/wal-commits.mjs';
 
 const worker = fileURLToPath(new URL('./fixtures/open-store-worker.mjs', import.meta.url));
 const start = path => {
@@ -49,4 +52,75 @@ test('processes opening the same new store at the same moment all succeed', { ti
     }
   }
   assert.deepEqual(failures, []);
+});
+
+const { SqliteApplicationStore } = core,
+  initial = { id: 'demo', schemaVersion: 1, revision: 0, pages: [] };
+const stores = {
+  SqliteApplicationStore: path => new SqliteApplicationStore(path, initial),
+  SqliteCapabilityAudit: path => new core.SqliteCapabilityAudit(path),
+  SqliteDataProvider: path => new core.SqliteDataProvider(path),
+  SqliteJwtRevocations: path => new core.SqliteJwtRevocations(path, { issuer: 'https://issuer.example' }),
+  SqliteOfflineQueue: path => new core.SqliteOfflineQueue(path, { enabled: true, maxAttempts: 3, retryDelayMs: 0 }),
+  SqlitePromotionSigningAudit: path => new core.SqlitePromotionSigningAudit(path),
+  SqliteRemoteRollout: path =>
+    new core.SqliteRemoteRollout(
+      path,
+      {
+        rolloutConfig: { safe: true, applicationId: 'app', sourceEnvironment: 'staging', targetEnvironment: 'production' },
+        rolloutRepository: { getPublished() {}, getPromotionFloor() {} }
+      },
+      { tenantId: 'tenant', principalId: 'operator' }
+    ),
+  SqliteStagedOperations: path => new core.SqliteStagedOperations(path)
+};
+
+// Every commit waits for the disk. One commit per statement kept the lock for longer than the busy timeout on a slow disk, seen on Windows CI.
+test('FIX-062 every SQLite store creates its tables in one commit', () => {
+  assert.deepEqual(
+    Object.keys(core)
+      .filter(name => name.startsWith('Sqlite'))
+      .sort(),
+    Object.keys(stores),
+    'every exported SQLite store has a case here'
+  );
+  const dir = mkdtempSync(join(tmpdir(), 'app-mixer-open-')),
+    counts = {};
+  try {
+    for (const [name, open] of Object.entries(stores)) {
+      const path = join(dir, name + '.sqlite'),
+        store = open(path);
+      counts[name] = walCommits(path);
+      store.close();
+    }
+    assert.deepEqual(counts, Object.fromEntries(Object.keys(stores).map(name => [name, 1])));
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
+});
+
+test('FIX-061 opening a store waits for a lock that outlasts one busy timeout', { timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'app-mixer-open-')),
+    path = join(dir, 'definitions.sqlite');
+  const holder = new Worker(
+    `const { DatabaseSync } = require('node:sqlite'), { parentPort, workerData } = require('node:worker_threads');
+    const db = new DatabaseSync(workerData);
+    db.exec('PRAGMA journal_mode=WAL;BEGIN IMMEDIATE');
+    parentPort.postMessage('locked');
+    setTimeout(() => { db.exec('COMMIT'); db.close(); }, 6500);`,
+    { eval: true, workerData: path }
+  );
+  const exited = new Promise(resolve => holder.once('exit', resolve));
+  let store;
+  try {
+    await new Promise((resolve, reject) => holder.once('message', resolve).once('error', reject));
+    const started = Date.now();
+    store = new SqliteApplicationStore(path, initial);
+    assert.ok(Date.now() - started > 5000, 'the lock was held for longer than the busy timeout');
+    assert.deepEqual(store.getDraft(), initial);
+  } finally {
+    store?.close();
+    await exited;
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
 });

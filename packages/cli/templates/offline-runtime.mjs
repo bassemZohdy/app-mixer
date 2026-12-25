@@ -520,9 +520,23 @@ async function openFencedStore({ indexedDB, crypto, databaseName, storeName, lab
       throw Error(label + ' changed concurrently');
     },
     hasPendingRollbackAnchor: () => pending > synced,
+    // Compares the floor again, because an anchor that also works without a connection may not have known it when the store was opened.
     async syncRollbackAnchor() {
       if (!rollbackAnchor) return;
-      await push(pending);
+      let floor;
+      try {
+        floor = await rollbackAnchor.read();
+      } catch {
+        throw Error('Offline ' + errors + ' rollback anchor unavailable');
+      }
+      const { meta } = await verified();
+      if (!Number.isSafeInteger(floor) || floor < 0 || floor > meta.counter) {
+        closed = true;
+        db.close();
+        throw rollback();
+      }
+      synced = floor;
+      await push(meta.counter);
       if (pending > synced) throw Error('Offline ' + errors + ' rollback anchor unavailable');
     },
     get closed() {

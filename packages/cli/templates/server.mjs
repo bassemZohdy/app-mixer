@@ -463,6 +463,7 @@ const server = createServer(async (req, res) => {
                             '/offline.js',
                             '/offline-worker.js',
                             '/offline-ui.js',
+                            '/offline-floor.js',
                             '/offline-runtime.mjs',
                             '/offline-shell.mjs',
                             '/offline-shell-sw.js',

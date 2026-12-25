@@ -2,7 +2,8 @@ import { PostgresAgentMemory } from '../postgres/postgres-agent-memory.js';
 import { MemoryAccessDenied, SqliteAgentMemory, type AgentMemoryScope, type AgentMemoryActor, type AgentMemoryProvenance } from './agent-memory.js';
 import { isIdentifier } from '../validation.js';
 
-type Embedder = { modelId: string; dimensions: number; embed: (text: string) => Promise<number[]> };
+/** `use` says whether the text is a memory to store or a question to answer. Many models embed the two differently, with other prefixes or an input type. */
+type Embedder = { modelId: string; dimensions: number; embed: (text: string, use: 'document' | 'query') => Promise<number[]> };
 export type SemanticMemorySearchOptions = { minSimilarity?: number | undefined };
 export const validSimilarity = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= -1 && value <= 1;
 export type SemanticMemoryRecord = { id: string; revision: number; text: string; provenance: AgentMemoryProvenance; expiresAt: number };
@@ -73,7 +74,7 @@ export class AgentSemanticMemory {
     )
       throw Error('Invalid semantic memory');
     await this.memory.assertAccess(safeActor, safeScope, 'write', memoryId);
-    const vector = normalize(await this.embed(text), this.dimensions);
+    const vector = normalize(await this.embed(text, 'document'), this.dimensions);
     const stored = await this.memory.put(safeActor, safeScope, memoryId, { format: 'semantic-v1', modelId: this.modelId, text, vector }, safeOptions);
     return { id: stored.id, revision: stored.revision, expiresAt: stored.expiresAt };
   }
@@ -141,7 +142,7 @@ export class AgentSemanticMemory {
     )
       throw Error('Invalid indexed memory search');
     await this.memory.assertAccess(safeActor, safeScope, 'list');
-    return { actor: safeActor, scope: safeScope, vector: normalize(await this.embed(query), this.dimensions) };
+    return { actor: safeActor, scope: safeScope, vector: normalize(await this.embed(query, 'query'), this.dimensions) };
   }
   private indexedThreshold(options: SemanticMemorySearchOptions): number | undefined {
     if (!options || typeof options !== 'object' || Array.isArray(options) || Object.keys(options).some(key => key !== 'minSimilarity')) throw Error('Invalid indexed memory search');
@@ -229,7 +230,7 @@ export class AgentSemanticMemory {
       throw Error('Invalid semantic query');
     const minSimilarity = options.minSimilarity;
     await this.memory.assertAccess(safeActor, safeScope, 'list');
-    const queryVector = preparedVector ?? normalize(await this.embed(query), this.dimensions);
+    const queryVector = preparedVector ?? normalize(await this.embed(query, 'query'), this.dimensions);
     const matches: SemanticMemoryHit[] = [];
     let after: string | undefined,
       pages = 0;

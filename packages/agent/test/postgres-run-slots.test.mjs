@@ -34,6 +34,10 @@ const transaction = pool => async operation => {
     client.release();
   }
 };
+// When a run ends while a slot renewal is still being written, the worker waits for it no longer than its poll interval (100 ms to 1 s) and otherwise
+// records an uncertain outcome. These runs renew against a real database, whose commit can take over 100 ms on a busy machine, so allow the longest wait.
+const leaseMs = 3000,
+  pollMs = 1000;
 const node = (slots, workerId, execute) => {
   const runs = new SqliteAgentRuns(':memory:'),
     definitions = new SqliteAgentDefinitions(':memory:');
@@ -41,7 +45,7 @@ const node = (slots, workerId, execute) => {
   return {
     runs,
     definitions,
-    worker: new DurableAgentWorker({ runs, definitions, workerId, leaseMs: 400, pollMs: 25, authorizeStart: () => true, execute, sharedSlots: slots }),
+    worker: new DurableAgentWorker({ runs, definitions, workerId, leaseMs, pollMs, authorizeStart: () => true, execute, sharedSlots: slots }),
     add: runId => runs.create(scope, runId, { definitionVersion: 1, maxAttempts: 3, deadline: Date.now() + 60000 })
   };
 };
@@ -87,7 +91,7 @@ test('shared PostgreSQL slots enforce agent quotas across separate worker regist
     assert.equal(await slots.active(scope), 1);
     await assert.rejects(b.worker.runOnce(scope, 'two'), /Agent run quota exceeded/);
     assert.equal(b.runs.get(scope, 'two').status, 'queued');
-    await new Promise(resolve => setTimeout(resolve, 600));
+    await new Promise(resolve => setTimeout(resolve, leaseMs + 600));
     assert.equal(await slots.active(scope), 1, 'renewal keeps the slot past its first lease');
     release();
     assert.equal((await pending).status, 'succeeded');

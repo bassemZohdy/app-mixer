@@ -41,6 +41,7 @@ export async function createProject(name: string, parent = process.cwd()): Promi
     offlineShellWorker = shellWorkerTemplate.replace('__APP_ID__', JSON.stringify(name));
   const offlineURL = new URL(import.meta.resolve('@app-mixer/web/offline'));
   const [offlineSource, offlineWorker, offlineUI] = await Promise.all([readFile(offlineURL), readFile(new URL('./offline-worker.js', offlineURL)), readFile(new URL('./offline-ui.js', offlineURL))]);
+  const offlineFloor = await readFile(new URL(import.meta.resolve('@app-mixer/web/offline-floor')));
   await Promise.all([
     writeFile(resolve(target, 'publication-tracing.mjs'), publicationTracing),
     writeFile(resolve(target, 'offline-publications.js'), publicationSource),
@@ -56,6 +57,7 @@ export async function createProject(name: string, parent = process.cwd()): Promi
     writeFile(resolve(target, 'offline.js'), offlineSource),
     writeFile(resolve(target, 'offline-worker.js'), offlineWorker),
     writeFile(resolve(target, 'offline-ui.js'), offlineUI),
+    writeFile(resolve(target, 'offline-floor.js'), offlineFloor),
     writeFile(resolve(target, 'renderer.mjs'), rendererSource),
     writeFile(resolve(target, 'workspace.mjs'), workspace),
     writeFile(resolve(target, 'extensions.mjs'), extensions),

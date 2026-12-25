@@ -7,6 +7,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as agent from '../dist/index.js';
+import { walCommits } from '../../shared/test/fixtures/wal-commits.mjs';
 
 const worker = fileURLToPath(new URL('./fixtures/open-runs-worker.mjs', import.meta.url));
 const start = path => {
@@ -49,4 +51,65 @@ test('processes opening the same new run registry at the same moment all succeed
     }
   }
   assert.deepEqual(failures, []);
+});
+
+const scope = { tenantId: 'tenant', agentId: 'agent' },
+  run = { scope, runId: 'run', leaseToken: 'lease' },
+  authorize = () => true;
+/** Each store, how it is opened, and the stores that must have created their tables in the file before. */
+const stores = {
+  SqliteAgentActionJournal: [path => new agent.SqliteAgentActionJournal(path, run)],
+  SqliteAgentApprovals: [path => new agent.SqliteAgentApprovals(path, { scope, runId: 'run', authorize })],
+  SqliteAgentCheckpointer: [path => new agent.SqliteAgentCheckpointer(path, run)],
+  SqliteAgentDefinitions: [path => new agent.SqliteAgentDefinitions(path)],
+  SqliteAgentDelegations: [path => new agent.SqliteAgentDelegations(path, { scope, runId: 'run', authorize })],
+  SqliteAgentMemory: [path => new agent.SqliteAgentMemory(path, { enabled: true, maxTtlMs: 60000, maxEntries: 10, authorize })],
+  SqliteAgentNoticeDelivery: [path => new agent.SqliteAgentNoticeDelivery(path, { scope, authorize }), 'SqliteAgentNotices'],
+  SqliteAgentNoticeReceiver: [path => new agent.SqliteAgentNoticeReceiver(path, { scope, maxPending: 10, authorize })],
+  SqliteAgentNotices: [path => new agent.SqliteAgentNotices(path, { scope, authorize })],
+  SqliteAgentRuns: [path => new agent.SqliteAgentRuns(path)],
+  SqliteAgentSchedules: [path => new agent.SqliteAgentSchedules(path), 'SqliteAgentRuns', 'SqliteAgentTriggers'],
+  SqliteAgentTokenBudget: [path => new agent.SqliteAgentTokenBudget(path, { ...run, maxTokens: 100 })],
+  SqliteAgentTriggers: [path => new agent.SqliteAgentTriggers(path), 'SqliteAgentRuns']
+};
+/** These read, or change, tables that the stores above have created. */
+const others = [
+  'SqliteAgentActionRecoveryDiscovery',
+  'SqliteAgentBudgetRecoveryDiscovery',
+  'SqliteAgentExpiryHistory',
+  'SqliteAgentLeaseRecoveryHistory',
+  'SqliteAgentRunControlHistory',
+  'SqliteAgentRunHistory',
+  'SqliteAgentRunMetrics',
+  'SqliteAgentScheduleHistory',
+  'SqliteAgentScheduleMetrics',
+  'SqliteAgentTriggerRetention',
+  'SqliteAgentWakeupRetention',
+  'SqliteTriggerRetentionMetrics',
+  'SqliteWakeupRetentionMetrics'
+];
+
+// Every commit waits for the disk. One commit per statement kept the lock for longer than the busy timeout on a slow disk, seen on Windows CI.
+test('FIX-062 every SQLite store creates its tables in one commit', () => {
+  assert.deepEqual(
+    Object.keys(agent)
+      .filter(name => name.startsWith('Sqlite'))
+      .sort(),
+    [...Object.keys(stores), ...others].sort(),
+    'every exported SQLite store has a case here'
+  );
+  const dir = mkdtempSync(join(tmpdir(), 'app-mixer-open-runs-')),
+    counts = {};
+  try {
+    for (const [name, [open, ...before]] of Object.entries(stores)) {
+      const path = join(dir, name + '.sqlite');
+      for (const other of before) stores[other][0](path).close();
+      const store = open(path);
+      counts[name] = walCommits(path);
+      store.close();
+    }
+    assert.deepEqual(counts, Object.fromEntries(Object.keys(stores).map(name => [name, 1])));
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
 });

@@ -1,0 +1,76 @@
+name: Local models
+# An embedding model and a chat model in an Ollama server: which memories a search finds with real embeddings, and whether a provider counts
+# tokens and stops at the cap as the limited model assumes.
+on:
+  pull_request:
+    paths:
+      - 'packages/agent/src/memory/**'
+      - 'packages/agent/src/postgres/postgres-agent-memory.ts'
+      - 'packages/agent/src/tool-model.ts'
+      - 'packages/agent/test/memory-evaluation-set.test.mjs'
+      - 'packages/agent/test/fixtures/memory-evaluation-set.json'
+      - 'packages/agent/test/openai-limited-model-provider.test.mjs'
+      - '.github/workflows/local-models.yml'
+  workflow_dispatch:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '19 5 * * 1'
+permissions:
+  contents: read
+jobs:
+  models:
+    name: Memory search and token limits
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg16
+        env:
+          POSTGRES_USER: appmixer
+          POSTGRES_PASSWORD: test-only-password
+          POSTGRES_DB: appmixer_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Start a server with both models
+        run: |
+          docker run -d --name models -p 127.0.0.1:11434:11434 docker.io/ollama/ollama:0.40.26@sha256:668c3d617fb5909328accbb74eb435e2fde5573a6b8227636c6d90fa0abf52b5
+          timeout 60 sh -c 'until docker exec models ollama list > /dev/null 2>&1; do sleep 1; done'
+          # Model files from Docker Hub, named by digest, so that every run uses the same ones.
+          add() {
+            token=$(curl -fsS "https://auth.docker.io/token?service=registry.docker.io&scope=repository:$2:pull" | jq -r .token)
+            curl -fsSL -H "Authorization: Bearer $token" "https://registry-1.docker.io/v2/$2/blobs/sha256:$3" | docker exec -i models sh -ec "
+              cat > /tmp/model.gguf
+              echo '$3  /tmp/model.gguf' | sha256sum -c
+              echo 'FROM /tmp/model.gguf' > /tmp/Modelfile
+              ollama create $1 -f /tmp/Modelfile > /tmp/log 2>&1 || { cat /tmp/log; exit 1; }
+              rm /tmp/model.gguf"
+          }
+          add embeddinggemma-2 ai/embeddinggemma-2 6f1bd4ac6c5df7444f9cca7ca36cafe6cfa34cd6f49fefb1e0b4be8143aed8bc
+          add qwen2.5-0.5b ai/qwen2.5 f1ad9d1174ce6ab47b584d522634c47e411b75bffdffd9a4e106e21e882392e5
+          docker exec models ollama list
+      - name: Memory search with real embeddings
+        env:
+          APP_MIXER_TEST_POSTGRES_URL: postgresql://appmixer:test-only-password@127.0.0.1:5432/appmixer_test
+          APP_MIXER_TEST_EMBEDDINGS_URL: http://127.0.0.1:11434/v1
+          APP_MIXER_TEST_EMBEDDINGS_MODEL: embeddinggemma-2
+        run: node --test --test-reporter=spec packages/agent/test/memory-evaluation-set.test.mjs
+      - name: Token limits of a chat model
+        env:
+          APP_MIXER_TEST_OLLAMA_URL: http://127.0.0.1:11434
+          APP_MIXER_TEST_OLLAMA_CHAT_MODEL: qwen2.5-0.5b
+        run: node --test --test-reporter=spec packages/agent/test/openai-limited-model-provider.test.mjs

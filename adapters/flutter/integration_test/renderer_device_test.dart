@@ -7,6 +7,7 @@ import '../test/signed_plan_fixture.dart';
 import '../test/signed_registry_plan_fixture.dart';
 import '../test/parity_scenario.dart';
 import '../test/accessibility_parity.dart';
+import '../test/dimensions_parity.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -45,6 +46,14 @@ void main() {
   testWidgets('row cross-axis alignment places children consistently on a mobile device', verifyRowAlignment);
   testWidgets('column cross-axis alignment places children consistently on a mobile device', verifyColumnAlignment);
 
+  testWidgets('fields and progress bars keep a usable width in every layout on a mobile device', verifyControlWidths);
+  testWidgets('shows deeply nested rows and columns, and lays them out quickly on a mobile device', verifyDeepNesting);
+  testWidgets('places every component of the shared layout reference as the browser does on a mobile device', (tester) async {
+    final components=await expectDimensionParity(tester);
+    debugPrint('layout parity: $components components');
+    expect(components,greaterThan(200));
+  });
+
   testWidgets('matches the shared accessibility and typography reference on a mobile device', (tester) async {
     final summary=await expectAccessibilityParity(tester);
     debugPrint('accessibility parity: ${summary.join(', ')}');
@@ -61,7 +70,7 @@ void main() {
       {'id':'root','component':'Row','align':'start','justify':'spaceBetween','children':['left','right']},
       {'id':'left','component':'Text','text':'Left'}, {'id':'right','component':'Text','text':'Right'}
     ]}});
-    await tester.pumpAndSettle();final row=tester.getRect(find.ancestor(of:find.text('Left'),matching:find.byType(Row)).first);
+    await tester.pumpAndSettle();final row=tester.getRect(componentBox('root'));
     expect(row.width,280);expect(tester.getRect(find.text('Left')).left,closeTo(row.left,0.01));expect(tester.getRect(find.text('Right')).right,closeTo(row.right,0.01));expect(errors,isEmpty);expect(tester.takeException(),isNull);
   });
 

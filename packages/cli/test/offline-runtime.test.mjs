@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -465,8 +465,10 @@ test('generated offline runtime queues, synchronizes and resolves a conflict thr
       server.once('error', reject);
       server.once('exit', code => reject(Error(`Server exited: ${code}`)));
     });
-    for (const file of ['offline.js', 'offline-worker.js', 'offline-ui.js', 'offline-runtime.mjs']) {
-      const response = await originalFetch(`${url}/${file}`);
+    const shell = (await readFile(join(target, 'offline-shell-sw.js'), 'utf8')).match(/(?<=')\/[\w-]+\.m?js(?=')/g);
+    assert.ok(shell.includes('/offline.js') && shell.includes('/offline-floor.js'));
+    for (const file of shell) {
+      const response = await originalFetch(url + file);
       assert.equal(response.status, 200);
       assert.match(response.headers.get('content-type'), /javascript/);
     }

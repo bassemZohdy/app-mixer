@@ -15,6 +15,7 @@ const assets = [
   '/offline.js',
   '/offline-worker.js',
   '/offline-ui.js',
+  '/offline-floor.js',
   '/offline-runtime.mjs',
   '/offline-shell.mjs',
   '/offline-publications.js',

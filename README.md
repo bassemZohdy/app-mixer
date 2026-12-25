@@ -17,7 +17,7 @@ cd demo-app
 npm run dev
 ```
 
-The test runner uses two concurrent test files on Windows and eight elsewhere. Set `APP_MIXER_TEST_CONCURRENCY` to an integer from 1 to 32 to adjust the limit for your machine.
+The test runner runs eight test files at once, on Windows no more than the machine has processors. Set `APP_MIXER_TEST_CONCURRENCY` to an integer from 1 to 32 to change that. A test file that is still running after 15 minutes is stopped, named and reported as failed; set `APP_MIXER_TEST_FILE_LIMIT_SECONDS` to change that, for example to debug a test with breakpoints.
 
 
 Visit http://localhost:3000. The generated app has a workspace and chat placeholder. The workspace uses an initial A2UI renderer subset. Chat can connect to the local AG-UI agent; see the agent guide for configuration.

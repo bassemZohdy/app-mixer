@@ -9,7 +9,7 @@ const busy = (error: unknown) => /database is locked|SQLITE_BUSY|SQLITE_LOCKED/i
  * Run a synchronous, idempotent database step again when it fails because the database is locked, at most `retries` more
  * times with a short pause. Each pass already waits for the connection's busy timeout, so the total wait stays bounded.
  */
-export function retryWhenBusy<T>(step: () => T, retries = 2): T {
+function retryWhenBusy<T>(step: () => T, retries = 2): T {
   for (let attempt = 0; ; attempt++) {
     try {
       return step();
@@ -18,6 +18,42 @@ export function retryWhenBusy<T>(step: () => T, retries = 2): T {
       sleep(25 + 25 * attempt);
     }
   }
+}
+
+/** Run `install` with writes forbidden. It ends normally only when there is nothing left to create or change. */
+function installed(db: DatabaseSync, install: () => void): boolean {
+  db.exec('PRAGMA query_only=ON');
+  try {
+    install();
+    return true;
+  } catch (error) {
+    if ((Number((error as { errcode?: unknown }).errcode) & 0xff) === 8) return false; // SQLITE_READONLY
+    throw error;
+  } finally {
+    db.exec('PRAGMA query_only=OFF');
+  }
+}
+
+/**
+ * Create or upgrade the tables of a store in one transaction. `install` must be synchronous and repeatable. Every commit waits for the
+ * disk, so with one commit per statement the other processes that open the same new file can wait for longer than the busy timeout on
+ * a slow disk ("database is locked"). When nothing is missing this only reads, so opening an existing file does not wait for a writer.
+ * A pass that still times out is repeated.
+ */
+export function installSchema(db: DatabaseSync, install: () => void): void {
+  retryWhenBusy(() => {
+    if (installed(db, install)) return;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      install();
+      db.exec('COMMIT');
+    } catch (error) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {}
+      throw error;
+    }
+  });
 }
 
 /**

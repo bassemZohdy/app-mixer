@@ -1480,13 +1480,11 @@ test('ingress observations record saturation and deadlines and tolerate observer
     assert.equal((await post()).status, 503);
     assert.equal((await pending).status, 503);
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(
-      observations.map(item => [item.outcome, item.status, item.reason]),
-      [
-        ['unavailable', 503, 'busy'],
-        ['unavailable', 503, 'timeout']
-      ]
-    );
+    // Two separate requests: on a slow machine the first can reach its deadline before the second arrives, so their order is not fixed.
+    assert.deepEqual(observations.map(item => [item.outcome, item.status, item.reason]).sort(), [
+      ['unavailable', 503, 'busy'],
+      ['unavailable', 503, 'timeout']
+    ]);
     const text = await metrics.render({ tenantId: 'tenant', principalId: 'admin' });
     assert.match(text, /app_mixer_agent_ingress_unavailable_total\{reason="busy"\} 1/);
     assert.match(text, /app_mixer_agent_ingress_unavailable_total\{reason="timeout"\} 1/);
@@ -2497,8 +2495,14 @@ test('Paddle webhook rejects ambiguous signatures and invalid event envelopes', 
     ['Paddle-Signature', 'ts=1700000000;h1=bad']
   ])
     assert.equal(adapter.authenticateRaw({ rawHeaders: headers }, body), undefined);
-  for (const invalid of ['{}', '{"event_id":"bad","event_type":"x","notification_id":"ntf_1","data":{}}', '{"event_id":"evt_1","event_type":"x","notification_id":"bad","data":{}}'])
-    assert.throws(() => adapter.mapAuthenticatedBody(Buffer.from(invalid)), /Invalid/);
+  for (const [event_id, notification_id] of [
+    ['bad', 'ntf_1'],
+    ['evt_1', 'bad'],
+    // Made up by Paddle's webhook simulator.
+    ['ntfsimevt_01j5ejd6h0fsvgyvkfemr2ha19', 'ntfsimntf_01j5ejd6h0fsvgyvkfemr2ha19']
+  ])
+    assert.throws(() => adapter.mapAuthenticatedBody(Buffer.from(JSON.stringify({ event_id, event_type: 'x', notification_id, data: {} }))), /Invalid/);
+  assert.throws(() => adapter.mapAuthenticatedBody(Buffer.from('{}')), /Invalid/);
   assert.throws(() => adapter.mapAuthenticatedBody(Buffer.from([0xff])));
 });
 

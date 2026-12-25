@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { availableParallelism } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import './test-file-limit.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const configured = process.env.APP_MIXER_TEST_CONCURRENCY;
@@ -22,7 +23,8 @@ if (configured !== undefined && (!/^[1-9]\d?$/.test(configured) || Number(config
     console.error('No test files found');
     process.exitCode = 1;
   } else {
-    const child = spawn(process.execPath, ['--test', `--test-concurrency=${concurrency}`, ...files], { cwd: root, stdio: 'inherit' });
+    const fileLimit = new URL('./test-file-limit.mjs', import.meta.url).href;
+    const child = spawn(process.execPath, ['--import', fileLimit, '--test', `--test-concurrency=${concurrency}`, ...files], { cwd: root, stdio: 'inherit' });
     child.once('error', error => {
       console.error(error.message);
       process.exitCode = 1;

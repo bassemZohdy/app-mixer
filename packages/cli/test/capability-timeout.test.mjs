@@ -8,6 +8,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createProject } from '../dist/index.js';
 const token = 'capability-secret-at-least-thirty-two-characters';
+// The upstream limit for tests that make a fresh proxy give up. Its first call loads the HTTP client and connects, which takes about 20 ms on an idle
+// machine and over 500 ms on a busy one; with a limit below that, the proxy gives up before the call arrives and the test measures nothing.
+const proxyLimitMs = 2000;
 async function start(target, env) {
   const child = spawn(process.execPath, ['server.mjs'], { cwd: target, env: { ...process.env, PORT: '0', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   const url = await new Promise((resolve, reject) => {
@@ -279,11 +282,18 @@ test('capability proxy releases its slot after an upstream timeout without repla
     upstream.listen(0, '127.0.0.1');
     await once(upstream, 'listening');
     const target = await createProject('concurrency-app', dir),
-      app = await start(target, { CAPABILITY_URL: `http://127.0.0.1:${upstream.address().port}/capabilities/`, CAPABILITY_TOKEN: token, CAPABILITY_MAX_IN_FLIGHT: '1', CAPABILITY_TIMEOUT_MS: '100' });
+      app = await start(target, {
+        CAPABILITY_URL: `http://127.0.0.1:${upstream.address().port}/capabilities/`,
+        CAPABILITY_TOKEN: token,
+        CAPABILITY_MAX_IN_FLIGHT: '1',
+        CAPABILITY_TIMEOUT_MS: String(proxyLimitMs)
+      });
     child = app.child;
     const call = () => fetch(app.url + '/api/capabilities/example', { method: 'POST', headers: { origin: app.url, 'content-type': 'application/json' }, body: '{}' });
     const first = call();
-    await entered;
+    // If the proxy gave up before the call arrived, `entered` would never settle, and the proxy and upstream left open would keep this file running.
+    await Promise.race([entered, first]);
+    assert.equal(calls, 1, 'the call reached the upstream before the proxy gave up');
     assert.equal((await first).status, 502);
     assert.equal(calls, 1);
     assert.equal((await call()).status, 200);
@@ -399,7 +409,7 @@ test('generated capability proxy honors its bounded timeout without replaying sl
       for await (const _chunk of req) {
       }
       calls++;
-      await new Promise(resolve => setTimeout(resolve, 300));
+      await new Promise(resolve => setTimeout(resolve, proxyLimitMs + 500));
       completed++;
       if (!res.destroyed) {
         res.writeHead(200, { 'content-type': 'application/json' });
@@ -410,17 +420,17 @@ test('generated capability proxy honors its bounded timeout without replaying sl
     const target = await createProject('timeout-app', dir),
       base = { CAPABILITY_URL: `http://127.0.0.1:${upstream.address().port}/capabilities/`, CAPABILITY_TOKEN: token },
       call = async url => fetch(url + '/api/capabilities/example', { method: 'POST', headers: { origin: url, 'content-type': 'application/json' }, body: '{}' });
-    let app = await start(target, { ...base, CAPABILITY_TIMEOUT_MS: '100' });
+    let app = await start(target, { ...base, CAPABILITY_TIMEOUT_MS: String(proxyLimitMs) });
     child = app.child;
     const timed = await call(app.url);
     assert.equal(timed.status, 502);
     assert.equal((await timed.text()).includes(token), false);
-    await new Promise(resolve => setTimeout(resolve, 350));
+    for (let i = 0; i < 1000 && completed === 0; i++) await new Promise(resolve => setTimeout(resolve, 10));
     assert.equal(calls, 1);
     assert.equal(completed, 1);
     await stop(child);
     child = undefined;
-    app = await start(target, { ...base, CAPABILITY_TIMEOUT_MS: '1000' });
+    app = await start(target, { ...base, CAPABILITY_TIMEOUT_MS: '15000' });
     child = app.child;
     const result = await call(app.url);
     assert.equal(result.status, 200);
@@ -492,11 +502,11 @@ test('a proxy timeout during staged verification requires a later status check',
       externalOperationId: 'pay',
       authorize: () => true,
       authorizeOperation: () => true,
-      timeoutMs: 3000,
+      timeoutMs: 10000,
       maxPending: 1,
       verify: async () => {
         lookups++;
-        await new Promise(resolve => setTimeout(resolve, 800));
+        await new Promise(resolve => setTimeout(resolve, proxyLimitMs + 500));
         return 'applied';
       }
     });
@@ -507,12 +517,12 @@ test('a proxy timeout during staged verification requires a later status check',
     });
     await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
     const target = await createProject('timeout-app', dir),
-      app = await start(target, { CAPABILITY_URL: `http://127.0.0.1:${upstream.address().port}/capabilities/`, CAPABILITY_TOKEN: token, CAPABILITY_TIMEOUT_MS: '200' });
+      app = await start(target, { CAPABILITY_URL: `http://127.0.0.1:${upstream.address().port}/capabilities/`, CAPABILITY_TOKEN: token, CAPABILITY_TIMEOUT_MS: String(proxyLimitMs) });
     child = app.child;
     const call = (operation, input) =>
       fetch(`${app.url}/api/capabilities/${operation}`, { method: 'POST', headers: { origin: app.url, 'content-type': 'application/json' }, body: JSON.stringify(input) });
     assert.equal((await call('pay.verify', { id: op.id, reference: 'case' })).status, 502);
-    for (let i = 0; i < 200 && store.get(scope, op.id).status !== 'succeeded'; i++) await new Promise(resolve => setTimeout(resolve, 10));
+    for (let i = 0; i < 1000 && store.get(scope, op.id).status !== 'succeeded'; i++) await new Promise(resolve => setTimeout(resolve, 10));
     assert.equal(store.get(scope, op.id).status, 'succeeded');
     assert.equal(lookups, 1);
     const status = await call('pay.get', { id: op.id });

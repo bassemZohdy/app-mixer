@@ -1,7 +1,8 @@
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { openDatabase } from '@app-mixer/shared';
+import { installSchema, openDatabase } from '@app-mixer/shared';
 import { AppMixerError } from './errors.js';
 
 export type DataScope = { tenantId: string; applicationId: string };
@@ -33,6 +34,21 @@ export type DataRollback = {
   validate: DataMigration['validate'];
   evidence?: DataMigrationEvidence;
 };
+export type OnlineDataMigration = {
+  fromVersion: number;
+  /** Only for a rollback: the earlier generation whose shape `transform` restores. */
+  targetVersion?: number;
+  transform: DataMigration['transform'];
+  validate: DataMigration['validate'];
+  evidence?: DataMigrationEvidence;
+  /** `maxBytes` bounds the temporary table, which holds the old and the new value of every record. */
+  limits?: { maxRecords?: number; maxBytes?: number };
+  signal?: AbortSignal;
+  /** Prepare and validate every record, then stop without changing any. */
+  rehearse?: boolean;
+};
+/** `digest` names the records before the migration, like `previewMigration`. `prepared` counts a record again each time it changed meanwhile. Writers had to wait for `lockedMs`. */
+export type OnlineMigrationResult = MigrationPreview & { prepared: number; lockedMs: number };
 export type DataMigrationAuditEvent = {
   fromVersion: number;
   toVersion: number;
@@ -57,6 +73,34 @@ export interface DataProvider {
   delete(scope: DataScope, collection: string, id: string, expectedRevision: number, expectedSchemaVersion?: number): void;
 }
 const identifier = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0 && value.length <= 256 && !/[\u0000-\u001f]/.test(value);
+/** Whether optional migration limits are positive whole numbers up to the given maxima. */
+const validLimits = (limits: OnlineDataMigration['limits'], maxRecords: number, maxBytes: number): boolean =>
+  limits === undefined ||
+  (!!limits &&
+    typeof limits === 'object' &&
+    !Array.isArray(limits) &&
+    (limits.maxRecords === undefined || (Number.isSafeInteger(limits.maxRecords) && limits.maxRecords >= 1 && limits.maxRecords <= maxRecords)) &&
+    (limits.maxBytes === undefined || (Number.isSafeInteger(limits.maxBytes) && limits.maxBytes >= 1 && limits.maxBytes <= maxBytes)));
+/** A checked copy of the operator evidence, which the caller cannot change afterwards. */
+function evidenceCopy(evidence: DataMigrationEvidence | undefined): DataMigrationEvidence | undefined {
+  if (evidence === undefined) return undefined;
+  if (
+    !evidence ||
+    typeof evidence !== 'object' ||
+    Array.isArray(evidence) ||
+    Object.keys(evidence).length !== 3 ||
+    !['principalId', 'reference', 'observedAt'].every(key => Object.hasOwn(evidence, key)) ||
+    !identifier(evidence.principalId) ||
+    typeof evidence.reference !== 'string' ||
+    !evidence.reference.trim() ||
+    evidence.reference.length > 512 ||
+    /[\u0000-\u001f\u007f]/.test(evidence.reference) ||
+    !Number.isSafeInteger(evidence.observedAt) ||
+    evidence.observedAt < 0
+  )
+    throw Error('Invalid migration evidence');
+  return { principalId: evidence.principalId, reference: evidence.reference, observedAt: evidence.observedAt };
+}
 export function migrationPlanDigest(
   scope: DataScope,
   collection: string,
@@ -126,22 +170,16 @@ export class SqliteDataProvider implements DataProvider {
   private readonly db: DatabaseSync;
   private readonly migrationMaxRecords: number;
   private readonly migrationMaxBytes: number;
+  private migrations = 0;
   constructor(path: string, options: SqliteDataProviderOptions = {}) {
     const limits = options?.migrationLimits;
-    if (
-      !options ||
-      typeof options !== 'object' ||
-      Array.isArray(options) ||
-      (limits !== undefined && (!limits || typeof limits !== 'object' || Array.isArray(limits))) ||
-      (limits?.maxRecords !== undefined && (!Number.isSafeInteger(limits.maxRecords) || limits.maxRecords < 1 || limits.maxRecords > 10000)) ||
-      (limits?.maxBytes !== undefined && (!Number.isSafeInteger(limits.maxBytes) || limits.maxBytes < 1 || limits.maxBytes > 128 * 1024 * 1024))
-    )
-      throw Error('Invalid migration limits');
+    if (!options || typeof options !== 'object' || Array.isArray(options) || !validLimits(limits, 10000, 128 * 1024 * 1024)) throw Error('Invalid migration limits');
     this.migrationMaxRecords = limits?.maxRecords ?? 1000;
     this.migrationMaxBytes = limits?.maxBytes ?? 16 * 1024 * 1024;
     this.db = openDatabase(path);
     try {
-      this.db.exec(`PRAGMA busy_timeout=5000;
+      installSchema(this.db, () => {
+        this.db.exec(`PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS business_records (
         tenant_id TEXT NOT NULL, application_id TEXT NOT NULL, collection_id TEXT NOT NULL,
         record_id TEXT NOT NULL, revision INTEGER NOT NULL, value TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0,
@@ -183,16 +221,10 @@ export class SqliteDataProvider implements DataProvider {
         BEGIN SELECT RAISE(ABORT, 'Migration history is immutable'); END;
       CREATE TRIGGER IF NOT EXISTS business_migrations_no_update BEFORE UPDATE ON business_schema_migrations BEGIN SELECT RAISE(ABORT, 'Migration history is immutable'); END;
       CREATE TRIGGER IF NOT EXISTS business_migrations_no_delete BEFORE DELETE ON business_schema_migrations BEGIN SELECT RAISE(ABORT, 'Migration history is immutable'); END;`);
-      this.db.exec('BEGIN IMMEDIATE');
-      try {
         const columns = this.db.prepare('PRAGMA table_info(business_schema_migration_audit)').all();
         if (!columns.some(column => column.name === 'output_digest')) this.db.exec('ALTER TABLE business_schema_migration_audit ADD COLUMN output_digest TEXT');
         if (!columns.some(column => column.name === 'plan_digest')) this.db.exec('ALTER TABLE business_schema_migration_audit ADD COLUMN plan_digest TEXT');
-        this.db.exec('COMMIT');
-      } catch (error) {
-        this.db.exec('ROLLBACK');
-        throw error;
-      }
+      });
     } catch (error) {
       this.db.close();
       throw error;
@@ -304,15 +336,19 @@ export class SqliteDataProvider implements DataProvider {
       .update(JSON.stringify(['app-mixer-migration-output-v1', inputDigest, rows]))
       .digest('hex');
   }
+  private transformMigrationValue(value: Record<string, unknown>, id: string, transform: DataMigration['transform'], validate: DataMigration['validate']): Record<string, unknown> {
+    const candidate: unknown = transform(dataCopy(value), id);
+    if (candidate instanceof Promise) candidate.catch(() => {});
+    const result = dataCopy(candidate);
+    const valid: unknown = validate(dataCopy(result), id);
+    if (valid instanceof Promise) valid.catch(() => {});
+    if (valid !== true) throw Error('Migration validation failed');
+    return result;
+  }
   private transformMigrationRows(rows: DataRecord[], transform: DataMigration['transform'], validate: DataMigration['validate']): DataRecord[] {
     let bytes = 0;
     return rows.map(row => {
-      const candidate: unknown = transform(dataCopy(row.value), row.id);
-      if (candidate instanceof Promise) candidate.catch(() => {});
-      const value = dataCopy(candidate);
-      const valid: unknown = validate(dataCopy(value), row.id);
-      if (valid instanceof Promise) valid.catch(() => {});
-      if (valid !== true) throw Error('Migration validation failed');
+      const value = this.transformMigrationValue(row.value, row.id, transform, validate);
       bytes += Buffer.byteLength(JSON.stringify(value), 'utf8');
       if (bytes > this.migrationMaxBytes) throw Error('Migration collection too large');
       return { ...row, value };
@@ -511,24 +547,7 @@ export class SqliteDataProvider implements DataProvider {
       typeof migration.validate !== 'function'
     )
       throw Error('Invalid data migration');
-    const evidence = migration.evidence;
-    if (
-      evidence !== undefined &&
-      (!evidence ||
-        typeof evidence !== 'object' ||
-        Array.isArray(evidence) ||
-        Object.keys(evidence).length !== 3 ||
-        !['principalId', 'reference', 'observedAt'].every(key => Object.hasOwn(evidence, key)) ||
-        !identifier(evidence.principalId) ||
-        typeof evidence.reference !== 'string' ||
-        !evidence.reference.trim() ||
-        evidence.reference.length > 512 ||
-        /[\u0000-\u001f\u007f]/.test(evidence.reference) ||
-        !Number.isSafeInteger(evidence.observedAt) ||
-        evidence.observedAt < 0)
-    )
-      throw Error('Invalid migration evidence');
-    const safeEvidence = evidence === undefined ? undefined : { principalId: evidence.principalId, reference: evidence.reference, observedAt: evidence.observedAt };
+    const evidence = evidenceCopy(migration.evidence);
     scope = { tenantId: scope.tenantId, applicationId: scope.applicationId };
     const { fromVersion, toVersion, digest, outputDigest, planDigest, transform, validate } = migration;
     this.db.exec('BEGIN IMMEDIATE');
@@ -545,41 +564,158 @@ export class SqliteDataProvider implements DataProvider {
         const result = update.run(row.revision + 1, JSON.stringify(row.value), scope.tenantId, scope.applicationId, collection, row.id, row.revision);
         if (result.changes !== 1) throw new AppMixerError('conflict', 'Migration snapshot conflict');
       }
-      this.db
-        .prepare('INSERT INTO business_collection_schema VALUES (?,?,?,?) ON CONFLICT(tenant_id,application_id,collection_id) DO UPDATE SET version=excluded.version')
-        .run(scope.tenantId, scope.applicationId, collection, toVersion);
-      this.db.prepare('INSERT INTO business_schema_migrations VALUES (?,?,?,?,?,?,?)').run(scope.tenantId, scope.applicationId, collection, fromVersion, toVersion, preview.digest, preview.count);
-      if (rollbackTarget !== undefined)
-        this.db
-          .prepare('INSERT INTO business_schema_rollbacks VALUES (?,?,?,?,?,?,?,?)')
-          .run(scope.tenantId, scope.applicationId, collection, fromVersion, toVersion, rollbackTarget, preview.digest, preview.count);
-      if (safeEvidence)
-        this.db
-          .prepare(
-            'INSERT INTO business_schema_migration_audit (tenant_id,application_id,collection_id,from_version,to_version,target_version,snapshot_digest,record_count,actor_id,evidence,observed_at,' +
-              'output_digest,plan_digest) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)'
-          )
-          .run(
-            scope.tenantId,
-            scope.applicationId,
-            collection,
-            fromVersion,
-            toVersion,
-            rollbackTarget ?? null,
-            preview.digest,
-            preview.count,
-            safeEvidence.principalId,
-            safeEvidence.reference,
-            safeEvidence.observedAt,
-            outputDigest ?? null,
-            planDigest ?? null
-          );
+      this.recordMigration(scope, collection, preview, rollbackTarget, evidence, outputDigest, planDigest);
       const result = this.snapshot(scope, collection).preview;
       this.db.exec('COMMIT');
       return result;
     } catch (error) {
       this.db.exec('ROLLBACK');
       throw error;
+    }
+  }
+  /** Raise the schema version and add the migration to the histories. Belongs in the transaction that changed the records described by `before`. */
+  private recordMigration(
+    scope: DataScope,
+    collection: string,
+    before: MigrationPreview,
+    rollbackTarget: number | undefined,
+    evidence: DataMigrationEvidence | undefined,
+    outputDigest?: string,
+    planDigest?: string
+  ): void {
+    const key = [scope.tenantId, scope.applicationId, collection],
+      fromVersion = before.schemaVersion,
+      toVersion = fromVersion + 1;
+    this.db.prepare('INSERT INTO business_collection_schema VALUES (?,?,?,?) ON CONFLICT(tenant_id,application_id,collection_id) DO UPDATE SET version=excluded.version').run(...key, toVersion);
+    this.db.prepare('INSERT INTO business_schema_migrations VALUES (?,?,?,?,?,?,?)').run(...key, fromVersion, toVersion, before.digest, before.count);
+    if (rollbackTarget !== undefined)
+      this.db.prepare('INSERT INTO business_schema_rollbacks VALUES (?,?,?,?,?,?,?,?)').run(...key, fromVersion, toVersion, rollbackTarget, before.digest, before.count);
+    if (evidence)
+      this.db
+        .prepare(
+          'INSERT INTO business_schema_migration_audit (tenant_id,application_id,collection_id,from_version,to_version,target_version,snapshot_digest,record_count,actor_id,evidence,observed_at,' +
+            'output_digest,plan_digest) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)'
+        )
+        .run(
+          ...key,
+          fromVersion,
+          toVersion,
+          rollbackTarget ?? null,
+          before.digest,
+          before.count,
+          evidence.principalId,
+          evidence.reference,
+          evidence.observedAt,
+          outputDigest ?? null,
+          planDigest ?? null
+        );
+  }
+  /** The preview of a collection of any size, read record by record. The digest is that of `previewMigration`. */
+  private streamPreview(scope: DataScope, collection: string, schemaVersion: number): MigrationPreview {
+    const hash = createHash('sha256').update(JSON.stringify([scope.tenantId, scope.applicationId, collection, schemaVersion, []]).slice(0, -2)),
+      records = this.db.prepare(
+        'SELECT record_id,revision,CAST(value AS BLOB) AS value FROM business_records WHERE tenant_id=? AND application_id=? AND collection_id=? AND deleted=0 ORDER BY record_id'
+      );
+    let count = 0;
+    for (const row of records.iterate(scope.tenantId, scope.applicationId, collection)) {
+      hash.update(`${count++ ? ',' : ''}{"id":${JSON.stringify(row.record_id)},"revision":${row.revision},"value":`);
+      hash.update(row.value as Uint8Array).update('}');
+    }
+    return { schemaVersion, count, digest: hash.update(']]').digest('hex') };
+  }
+  /**
+   * Migrate a collection while others go on writing to it. The new values are prepared a few records at a time in a temporary table of this connection, which holds
+   * no lock against writers, and records that change meanwhile are prepared again. Then one transaction replaces every record and raises the schema version, so nobody
+   * sees two shapes side by side, and a writer that expects the old version is refused. Until then nothing has changed, also if this fails, is aborted or its process dies.
+   */
+  async migrateOnline(scope: DataScope, collection: string, migration: OnlineDataMigration): Promise<OnlineMigrationResult> {
+    checkKey(scope, collection, 'validation');
+    if (
+      !migration ||
+      !Number.isSafeInteger(migration.fromVersion) ||
+      migration.fromVersion < 0 ||
+      migration.fromVersion >= Number.MAX_SAFE_INTEGER ||
+      (migration.targetVersion !== undefined && (!Number.isSafeInteger(migration.targetVersion) || migration.targetVersion < 0 || migration.targetVersion >= migration.fromVersion)) ||
+      typeof migration.transform !== 'function' ||
+      typeof migration.validate !== 'function' ||
+      !validLimits(migration.limits, 1000000, 2 ** 31 - 1)
+    )
+      throw Error('Invalid data migration');
+    const { fromVersion, targetVersion, transform, validate, signal, rehearse } = migration,
+      { maxRecords = 100000, maxBytes = 256 * 1024 * 1024 } = migration.limits ?? {},
+      evidence = evidenceCopy(migration.evidence),
+      key = [scope.tenantId, scope.applicationId, collection],
+      drafts = `temp.migration_drafts_${++this.migrations}`;
+    scope = { tenantId: scope.tenantId, applicationId: scope.applicationId };
+    this.requireSchema(scope, collection, fromVersion);
+    if (targetVersion !== undefined) this.checkRollbackTarget(scope, collection, targetVersion);
+    this.db.exec(`CREATE TABLE ${drafts} (record_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, source TEXT NOT NULL, value TEXT NOT NULL)`);
+    try {
+      const undrafted = this.db.prepare(
+          `SELECT r.record_id,r.revision,CAST(r.value AS BLOB) AS value FROM business_records AS r LEFT JOIN ${drafts} AS d ON d.record_id=r.record_id
+            WHERE r.tenant_id=? AND r.application_id=? AND r.collection_id=? AND r.deleted=0 AND r.record_id>? AND (d.revision IS NOT r.revision OR d.source IS NOT r.value)
+            ORDER BY r.record_id LIMIT 100`
+        ),
+        size = this.db.prepare(`SELECT length(CAST(source AS BLOB))+length(CAST(value AS BLOB)) AS bytes FROM ${drafts} WHERE record_id=?`),
+        save = this.db.prepare(`INSERT INTO ${drafts} VALUES (?,?,?,?) ON CONFLICT(record_id) DO UPDATE SET revision=excluded.revision,source=excluded.source,value=excluded.value`);
+      let records = 0,
+        bytes = 0,
+        prepared = 0;
+      /** Draft the next records after `after` whose current state has no draft. Returns the last one's ID, or nothing at the end of the collection. */
+      const draftSome = (after: string): string | undefined => {
+        const rows: { id: string; revision: number; source: string }[] = [];
+        let read = 0;
+        for (const row of undrafted.iterate(...key, after)) {
+          const revision = Number(row.revision);
+          if (typeof row.record_id !== 'string' || !(row.value instanceof Uint8Array) || !Number.isSafeInteger(revision) || revision < 1 || revision >= Number.MAX_SAFE_INTEGER)
+            throw Error('Invalid migration record');
+          rows.push({ id: row.record_id, revision, source: Buffer.from(row.value).toString('utf8') });
+          if ((read += row.value.length) > 1024 * 1024) break;
+        }
+        // Versions only grow, so if this is still the expected one, the rows read before have the old shape.
+        this.requireSchema(scope, collection, fromVersion);
+        for (const { id, revision, source } of rows) {
+          const value = JSON.stringify(this.transformMigrationValue(dataCopy(JSON.parse(source)), id, transform, validate)),
+            old = size.get(id);
+          if (!old) records++;
+          bytes += Buffer.byteLength(source, 'utf8') + Buffer.byteLength(value, 'utf8') - Number(old?.bytes ?? 0);
+          if (records > maxRecords || bytes > maxBytes) throw Error('Migration collection too large');
+          save.run(id, revision, source, value);
+        }
+        prepared += rows.length;
+        return rows.at(-1)?.id;
+      };
+      // The first pass drafts everything, each later one what has changed since, until the switch has only a few records left to transform.
+      // After ten passes others are writing faster than this process reads, and further passes would not help.
+      for (let pass = 1; pass <= 10; pass++) {
+        const start = prepared;
+        for (let after: string | undefined = ''; after !== undefined; after = draftSome(after)) {
+          signal?.throwIfAborted();
+          await nextTurn();
+        }
+        if (prepared - start <= 100) break;
+      }
+      if (rehearse) return { ...this.streamPreview(scope, collection, fromVersion), prepared, lockedMs: 0 };
+      this.db.exec('BEGIN IMMEDIATE');
+      const locked = performance.now();
+      try {
+        this.requireSchema(scope, collection, fromVersion);
+        for (let after: string | undefined = ''; after !== undefined;) after = draftSome(after);
+        const before = this.streamPreview(scope, collection, fromVersion),
+          update = this.db.prepare(
+            `UPDATE business_records AS r SET revision=r.revision+1,value=d.value FROM ${drafts} AS d
+              WHERE r.tenant_id=? AND r.application_id=? AND r.collection_id=? AND r.deleted=0 AND d.record_id=r.record_id`
+          );
+        if (Number(update.run(...key).changes) !== before.count) throw new AppMixerError('conflict', 'Migration snapshot conflict');
+        this.recordMigration(scope, collection, before, targetVersion, evidence);
+        this.db.exec('COMMIT');
+        return { ...before, schemaVersion: fromVersion + 1, prepared, lockedMs: Math.round(performance.now() - locked) };
+      } catch (error) {
+        this.db.exec('ROLLBACK');
+        throw error;
+      }
+    } finally {
+      this.db.exec(`DROP TABLE ${drafts}`);
     }
   }
   get(scope: DataScope, collection: string, id: string, expectedSchemaVersion?: number): DataRecord | undefined {

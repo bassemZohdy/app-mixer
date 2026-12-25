@@ -1,6 +1,6 @@
 // Two run workers keep working through a PostgreSQL primary failover. The primary is killed while they hold runs, a synchronous
 // standby is promoted behind the same address, and every run must still finish with each external effect applied exactly once.
-// Opt-in: APP_MIXER_TEST_POSTGRES_FAILOVER=docker (a primary and a standby container).
+// Opt-in: APP_MIXER_TEST_POSTGRES_FAILOVER=docker (a primary and a standby container) or patroni (a cluster that promotes by itself).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
@@ -11,10 +11,9 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import pg from 'pg';
 import { PostgresAgentRuns } from '../dist/index.js';
-import { startCluster } from './fixtures/postgres-cluster.mjs';
+import { failoverTests, startCluster } from '../../core/test/fixtures/postgres-cluster.mjs';
 
-const enabled = process.env.APP_MIXER_TEST_POSTGRES_FAILOVER === 'docker',
-  nodePath = fileURLToPath(new URL('./fixtures/run-node.mjs', import.meta.url));
+const nodePath = fileURLToPath(new URL('./fixtures/run-node.mjs', import.meta.url));
 const scope = { tenantId: 'tenant', agentId: 'agent' };
 const transaction = pool => async operation => {
   const client = await pool.connect(),
@@ -36,7 +35,7 @@ const transaction = pool => async operation => {
 
 test(
   'run workers finish every run with each effect applied once across a PostgreSQL primary failover',
-  { skip: !enabled && 'set APP_MIXER_TEST_POSTGRES_FAILOVER=docker to run', timeout: 420000 },
+  { skip: !failoverTests && 'set APP_MIXER_TEST_POSTGRES_FAILOVER=docker or patroni to run', timeout: 420000 },
   async t => {
     const cluster = await startCluster(),
       schema = 'run_failover_' + randomUUID().replaceAll('-', ''),
@@ -73,7 +72,8 @@ test(
       return pool;
     };
     const start = nodeId => {
-      const child = fork(nodePath, [cluster.url, schema, nodeId, effectsUrl, '2'], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
+      // With the limits of docs/durable-agent-runs.md#database-connections: a proxy can keep a connection open that leads nowhere.
+      const child = fork(nodePath, [cluster.url, schema, nodeId, effectsUrl, '2', '1000'], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
       nodes.set(nodeId, child);
       child.on('message', message => events.push({ nodeId, ...message }));
       return new Promise((resolve, reject) => {

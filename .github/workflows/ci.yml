@@ -104,12 +104,13 @@ jobs:
       - name: Real React lifecycle smoke test
         if: matrix.node == '22'
         run: |
-          npm install --prefix "$RUNNER_TEMP/react-smoke" --no-save --package-lock=false --ignore-scripts react@19.2.0 react-dom@19.2.0 jsdom@26.1.0 react-native-web@0.21.2 esbuild@0.25.12 tweetnacl@1.0.3
+          npm install --prefix "$RUNNER_TEMP/react-smoke" --no-save --package-lock=false --ignore-scripts react@19.2.0 react-dom@19.2.0 jsdom@26.1.0 react-native-web@0.21.2 esbuild@0.25.12 tweetnacl@1.0.3 yoga-layout@3.2.1
           REACT_SMOKE_DEPS="$RUNNER_TEMP/react-smoke" node .github/scripts/react-smoke.mjs
           REACT_SMOKE_DEPS="$RUNNER_TEMP/react-smoke" node .github/scripts/native-smoke.mjs
           REACT_SMOKE_DEPS="$RUNNER_TEMP/react-smoke" node .github/scripts/native-web-smoke.mjs
           REACT_SMOKE_DEPS="$RUNNER_TEMP/react-smoke" node .github/scripts/native-device-fixture-smoke.mjs
           REACT_SMOKE_DEPS="$RUNNER_TEMP/react-smoke" node .github/scripts/native-layout-browser-smoke.mjs
+          REACT_SMOKE_DEPS="$RUNNER_TEMP/react-smoke" node .github/scripts/native-layout-parity.mjs
       - name: Angular AOT and lifecycle smoke test
         if: matrix.node == '22'
         run: |
@@ -131,17 +132,23 @@ jobs:
         if: matrix.node == '22'
         env:
           APP_MIXER_TEST_POSTGRES_FAILOVER: docker
-        run: node --test packages/core/test/postgres-revocation-failover.test.mjs packages/agent/test/postgres-run-failover.test.mjs
+        run: >
+          node --test packages/core/test/postgres-revocation-failover.test.mjs packages/agent/test/postgres-run-failover.test.mjs
+          packages/agent/test/postgres-shared-failover.test.mjs
       - name: A second real OIDC provider (Ory Hydra)
         if: matrix.node == '22'
         env:
           APP_MIXER_TEST_HYDRA: docker
         run: node --test packages/core/test/hydra-identity.test.mjs
-      - name: Review pages run under their strict content security policy, and the generated page passes axe-core
+      - name: Review pages, generated page and web renderer in a real browser (security policy, axe-core, accessibility and layout parity)
         if: matrix.node == '22'
         env:
           APP_MIXER_TEST_BROWSER: '1'
-        run: node --test packages/cli/test/csp.test.mjs packages/cli/test/browser-accessibility-axe.test.mjs packages/web/test/browser-accessibility-parity.test.mjs packages/web/test/browser-accessibility-axe.test.mjs packages/web/test/browser-offline-provisioning.test.mjs
+        run: >
+          node --test packages/cli/test/csp.test.mjs packages/cli/test/browser-accessibility-axe.test.mjs
+          packages/cli/test/browser-page-layout.test.mjs packages/web/test/browser-accessibility-parity.test.mjs
+          packages/web/test/browser-layout-parity.test.mjs packages/web/test/browser-accessibility-axe.test.mjs
+          packages/web/test/browser-offline-provisioning.test.mjs packages/web/test/browser-storage-loss.test.mjs
       - name: Backup restore rollback characterization
         if: matrix.node == '22'
         env:
@@ -157,6 +164,9 @@ jobs:
         env:
           APP_MIXER_TEST_S3: docker
         run: node --test packages/core/test/staged-s3-provider.test.mjs packages/agent/test/action-s3-provider-crash.test.mjs
+      - name: Online migration of 200,000 records while four processes write
+        if: matrix.node == '22'
+        run: node --no-warnings scripts/bench-online-migration.mjs 200000 4 5 5
       - name: Browser smoke test
         run: |
           node .github/scripts/browser-smoke.mjs

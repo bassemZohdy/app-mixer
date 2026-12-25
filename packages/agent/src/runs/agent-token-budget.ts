@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { type AgentRunScope } from './durable-runs.js';
-import { openDatabase } from '@app-mixer/shared';
+import { installSchema, openDatabase } from '@app-mixer/shared';
 import { isIdentifier, isNonNegativeInteger } from '../validation.js';
 
 type Options = { scope: AgentRunScope; runId: string; leaseToken: string; maxTokens: number; cost?: { currency: string; maxMicros: number }; clock?: () => number };
@@ -58,7 +58,8 @@ export class SqliteAgentTokenBudget {
     this.clock = options.clock ?? Date.now;
     this.db = openDatabase(path);
     try {
-      this.db.exec(`PRAGMA busy_timeout=5000;
+      installSchema(this.db, () =>
+        this.db.exec(`PRAGMA busy_timeout=5000;
   CREATE TABLE IF NOT EXISTS agent_token_budgets (tenant_id TEXT NOT NULL,agent_id TEXT NOT NULL,run_id TEXT NOT NULL,max_tokens INTEGER NOT NULL,PRIMARY KEY(tenant_id,agent_id,run_id));
   CREATE TABLE IF NOT EXISTS agent_token_calls (tenant_id TEXT NOT NULL,agent_id TEXT NOT NULL,run_id TEXT NOT NULL,call_id TEXT NOT NULL,reserved INTEGER NOT NULL,used INTEGER,status TEXT NOT NULL,
     PRIMARY KEY(tenant_id,agent_id,run_id,call_id));
@@ -74,7 +75,8 @@ export class SqliteAgentTokenBudget {
   CREATE TRIGGER IF NOT EXISTS agent_budget_reconciliations_no_replace BEFORE INSERT ON agent_budget_reconciliations WHEN NEW.id>0 AND EXISTS(SELECT 1 FROM agent_budget_reconciliations WHERE 
     id=NEW.id) BEGIN SELECT RAISE(ABORT,'Budget reconciliation records are immutable'); END;
   CREATE TRIGGER IF NOT EXISTS agent_budget_reconciliations_no_update BEFORE UPDATE ON agent_budget_reconciliations BEGIN SELECT RAISE(ABORT,'Budget reconciliation records are immutable'); END;
-  CREATE TRIGGER IF NOT EXISTS agent_budget_reconciliations_no_delete BEFORE DELETE ON agent_budget_reconciliations BEGIN SELECT RAISE(ABORT,'Budget reconciliation records are immutable'); END;`);
+  CREATE TRIGGER IF NOT EXISTS agent_budget_reconciliations_no_delete BEFORE DELETE ON agent_budget_reconciliations BEGIN SELECT RAISE(ABORT,'Budget reconciliation records are immutable'); END;`)
+      );
     } catch (error) {
       this.db.close();
       throw error;

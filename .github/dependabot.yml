@@ -22,7 +22,15 @@ updates:
     groups:
       actions:
         patterns: ['*']
+  # Every Dockerfile pins the same Node base image, so one pull request moves them together. A new Node major is not an update to merge on its own:
+  # engines, .nvmrc and the workflows name the version too.
   - package-ecosystem: docker
-    directory: /
+    directories: [/, /deploy/kubernetes/test-support/agent-recovery]
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: node
+        update-types: ['version-update:semver-major']
+    groups:
+      base-image:
+        patterns: ['*']

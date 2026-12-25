@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import type { JWTPayload } from 'jose';
-import { openDatabase } from '@app-mixer/shared';
+import { installSchema, openDatabase } from '@app-mixer/shared';
 import { isNonNegativeInteger } from './validation.js';
 const valid = (x: unknown, max = 256): x is string => typeof x === 'string' && x.trim().length > 0 && x.length <= max && !/[\x00-\x1f\x7f]/.test(x);
 const integer = isNonNegativeInteger;
@@ -43,48 +43,9 @@ export class SqliteJwtRevocations {
     this.clock = options.clock ?? Date.now;
     this.db = openDatabase(path);
     try {
-      this.db.exec(
-        `PRAGMA busy_timeout=5000;CREATE TABLE IF NOT EXISTS jwt_revocations (issuer TEXT NOT NULL,token_hash TEXT NOT NULL,retain_until INTEGER NOT NULL,PRIMARY KEY(issuer,` +
-          `token_hash));CREATE INDEX IF NOT EXISTS jwt_revocations_expiry ON jwt_revocations(issuer,` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `` +
-          `retain_until);`
+      installSchema(this.db, () =>
+        this.db.exec(`CREATE TABLE IF NOT EXISTS jwt_revocations (issuer TEXT NOT NULL,token_hash TEXT NOT NULL,retain_until INTEGER NOT NULL,PRIMARY KEY(issuer,token_hash));
+        CREATE INDEX IF NOT EXISTS jwt_revocations_expiry ON jwt_revocations(issuer,retain_until);`)
       );
     } catch (error) {
       this.db.close();

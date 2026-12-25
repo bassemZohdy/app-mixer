@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { ensureAgentRunTerminalSchema } from './agent-run-terminal.js';
 import { ensureTriggerReceiptSchema } from './agent-trigger-receipts.js';
 import type { AgentRunScope } from './durable-runs.js';
-import { openDatabase } from '@app-mixer/shared';
+import { installSchema, openDatabase } from '@app-mixer/shared';
 import { isIdentifier } from '../validation.js';
 
 type Actor = { tenantId: string; principalId: string };
@@ -38,8 +38,10 @@ export class SqliteAgentTriggerRetention {
       this.db.exec('PRAGMA busy_timeout=5000');
       for (const name of ['agent_runs', 'agent_trigger_inbox', 'agent_trigger_redactions'])
         if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name)) throw Error('Trigger inbox unavailable');
-      ensureTriggerReceiptSchema(this.db);
-      ensureAgentRunTerminalSchema(this.db);
+      installSchema(this.db, () => {
+        ensureTriggerReceiptSchema(this.db);
+        ensureAgentRunTerminalSchema(this.db);
+      });
     } catch (error) {
       this.db.close();
       throw error;

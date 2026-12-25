@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { openDatabase } from '@app-mixer/shared';
+import { installSchema, openDatabase } from '@app-mixer/shared';
 import { isIdentifier } from '../validation.js';
 
 type MemoryScope = { tenantId: string; agentId: string; owner: { kind: 'organization' | 'team' | 'application' | 'user'; id: string }; kind: 'session' | 'semantic' | 'episodic' | 'procedural' };
@@ -108,7 +108,8 @@ export class SqliteAgentMemory {
     this.audit = options.audit === true;
     this.db = openDatabase(path);
     try {
-      this.db.exec(`PRAGMA busy_timeout=5000;
+      installSchema(this.db, () =>
+        this.db.exec(`PRAGMA busy_timeout=5000;
    CREATE TABLE IF NOT EXISTS agent_memories (
     tenant_id TEXT NOT NULL,agent_id TEXT NOT NULL,owner_kind TEXT NOT NULL,owner_id TEXT NOT NULL,memory_kind TEXT NOT NULL,memory_id TEXT NOT NULL,
     revision INTEGER NOT NULL,value TEXT,provenance TEXT,expires_at INTEGER NOT NULL,deleted INTEGER NOT NULL DEFAULT 0,
@@ -127,7 +128,8 @@ export class SqliteAgentMemory {
    CREATE TRIGGER IF NOT EXISTS agent_memory_audit_no_replace BEFORE INSERT ON agent_memory_audit WHEN NEW.id>0 AND EXISTS(SELECT 1 FROM agent_memory_audit WHERE id=NEW.id) BEGIN SELECT RAISE(ABORT,
      'Memory audit is immutable'); END;
    CREATE TRIGGER IF NOT EXISTS agent_memory_audit_no_update BEFORE UPDATE ON agent_memory_audit BEGIN SELECT RAISE(ABORT,'Memory audit is immutable'); END;
-   CREATE TRIGGER IF NOT EXISTS agent_memory_audit_no_delete BEFORE DELETE ON agent_memory_audit BEGIN SELECT RAISE(ABORT,'Memory audit is immutable'); END;`);
+   CREATE TRIGGER IF NOT EXISTS agent_memory_audit_no_delete BEFORE DELETE ON agent_memory_audit BEGIN SELECT RAISE(ABORT,'Memory audit is immutable'); END;`)
+      );
     } catch (error) {
       this.db.close();
       throw error;

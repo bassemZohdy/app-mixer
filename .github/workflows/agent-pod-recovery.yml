@@ -40,6 +40,7 @@ jobs:
           ns=agent-recovery-test
           script=deploy/kubernetes/test-support/agent-recovery/recovery.mjs
           kubectl create namespace "$ns"
+          kubectl wait -n "$ns" --for=create serviceaccount/default --timeout=60s
           kubectl apply -n "$ns" -f deploy/kubernetes/test-support/agent-recovery/environment.yaml
           kubectl wait -n "$ns" --for=condition=Ready pod/agent-test-provider pod/agent-test-manager --timeout=120s
           kubectl exec -n "$ns" agent-test-manager -- node "$script" setup
@@ -210,13 +211,20 @@ jobs:
           kind create cluster --name node-failure --config "$RUNNER_TEMP/kind.yaml"
           docker build -f deploy/kubernetes/test-support/agent-recovery/Dockerfile -t app-mixer-agent-recovery:test .
           kind load docker-image app-mixer-agent-recovery:test --name node-failure
+      - name: Verify run workers when a node is cut off from the database
+        run: sh deploy/kubernetes/test-support/agent-recovery/node-failure.sh agent-node-cut-database node-failure cut-database
+      - name: Verify run workers when a node is cut off from the network
+        run: sh deploy/kubernetes/test-support/agent-recovery/node-failure.sh agent-node-cut node-failure cut-node
+      # Last, because the node does not come back.
       - name: Verify run workers survive the loss of a whole node
-        run: sh deploy/kubernetes/test-support/agent-recovery/node-failure.sh agent-node-failure node-failure
+        run: sh deploy/kubernetes/test-support/agent-recovery/node-failure.sh agent-node-failure node-failure kill
       - name: Diagnostics on failure
         if: failure()
         run: |
           kubectl get nodes,pods -A -o wide || true
           kubectl describe nodes || true
-          kubectl logs -n agent-node-failure -l app=agent-run-workers --prefix --tail=200 || true
-          kubectl logs -n agent-node-failure agent-run-effects || true
-          kubectl logs -n agent-node-failure agent-memory-postgres || true
+          for ns in agent-node-cut-database agent-node-cut agent-node-failure; do
+            kubectl logs -n "$ns" -l app=agent-run-workers --prefix --tail=200 || true
+            kubectl logs -n "$ns" agent-run-effects || true
+            kubectl logs -n "$ns" agent-memory-postgres || true
+          done

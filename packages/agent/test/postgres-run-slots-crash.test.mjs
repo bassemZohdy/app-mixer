@@ -130,8 +130,8 @@ test('shared run slots and durable runs recover after a worker is killed', { ski
           runs,
           definitions,
           workerId: 'new-worker',
-          leaseMs: 1000,
-          pollMs: 50,
+          leaseMs: 3000,
+          pollMs: 1000, // Also the longest that a renewal still being written may hold up a finished run before the outcome counts as uncertain.
           authorizeStart: () => true,
           sharedSlots: slots,
           verifySharedSlotAtUse: true,

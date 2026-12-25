@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { ensureAgentRunTerminalSchema } from './agent-run-terminal.js';
 import type { AgentRunScope } from './durable-runs.js';
-import { openDatabase } from '@app-mixer/shared';
+import { installSchema, openDatabase } from '@app-mixer/shared';
 import { isIdentifier } from '../validation.js';
 
 type Actor = { tenantId: string; principalId: string };
@@ -53,7 +53,7 @@ export class SqliteAgentWakeupRetention {
       this.db.exec('PRAGMA busy_timeout=5000');
       for (const table of ['agent_runs', 'agent_run_wakeups', 'agent_run_wakeup_redactions'])
         if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)) throw Error('Wakeup retention unavailable');
-      ensureAgentRunTerminalSchema(this.db);
+      installSchema(this.db, () => ensureAgentRunTerminalSchema(this.db));
     } catch (error) {
       this.db.close();
       throw error;

@@ -51,7 +51,7 @@ export function createPagerDutyWebhookAdapter(options: PagerDutyWebhookOptions) 
       const payload: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body));
       if (!object(payload) || !object(payload.event)) throw Error('Invalid PagerDuty webhook payload');
       const { id: eventId, event_type: type } = payload.event;
-      if (typeof eventId !== 'string' || !/^[A-Za-z0-9]{1,64}$/.test(eventId) || typeof type !== 'string' || !/^[a-z][a-z0-9_.]{0,63}$/.test(type)) throw Error('Invalid PagerDuty webhook payload');
+      if (typeof eventId !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(eventId) || typeof type !== 'string' || !/^[a-z][a-z0-9_.]{0,63}$/.test(type)) throw Error('Invalid PagerDuty webhook payload');
       return { agentId, eventType: `pagerduty.${type}`, eventId: `pagerduty:${eventId}`, payload };
     }
   };

@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { webcrypto } from 'node:crypto';
 import { IDBFactory } from 'fake-indexeddb';
+import { createDeviceRollbackAnchor } from '../../web/dist/offline-floor.js';
+import { copyDatabases, memoryStorage } from '../../web/test/support/browser-storage.mjs';
 import { createProject } from '../dist/index.js';
 
 const scope = { tenantId: 'tenant', applicationId: 'demo-app', principalId: 'local' };
@@ -154,6 +156,11 @@ test('the identity anchor fails closed, adopts unanchored data once and retries 
     assert.equal(store.hasPendingRollbackAnchor(), true);
     await assert.rejects(store.syncRollbackAnchor(), /anchor unavailable/);
     host.fail = false;
+    host.read = async () => {
+      throw Error('down');
+    };
+    await assert.rejects(store.syncRollbackAnchor(), /anchor unavailable/);
+    host.read = async () => host.floor;
     await store.syncRollbackAnchor();
     assert.equal(store.hasPendingRollbackAnchor(), false);
     assert.equal(host.floor, 1);
@@ -235,6 +242,51 @@ test('anchored shared identity stores detect a restored generation database', as
     assert.equal(store.hasPendingRollbackAnchor(), false);
   } finally {
     store?.close();
+    await rm(s.dir, { recursive: true, force: true });
+  }
+});
+
+test('FEAT-056 a store that was opened without a connection notices its older data when the connection returns', async () => {
+  const s = await runtime(),
+    { createPersistentOfflineRequestKeys } = s.module,
+    stores = [];
+  try {
+    const host = anchor(),
+      options = { databaseName: 'ids', scope, crypto: webcrypto };
+    let online = true;
+    const open = async device => {
+      const rollbackAnchor = createDeviceRollbackAnchor({
+        name: 'request identities',
+        ...device,
+        read: async () => (online ? host.floor : undefined),
+        advance: async counter => online && host.advance(counter)
+      });
+      const store = await createPersistentOfflineRequestKeys({ ...options, indexedDB: device.indexedDB, rollbackAnchor });
+      stores.push(store);
+      return store;
+    };
+    const phone = { indexedDB: new IDBFactory(), localStorage: memoryStorage() },
+      store = await open(phone);
+    const first = await store.getOrCreate('order', 'items.update', { value: 1 });
+    // A phone that was set up from a backup of this moment, while the first one goes on.
+    const restored = { indexedDB: await copyDatabases(phone.indexedDB), localStorage: memoryStorage(phone.localStorage.items) };
+    for (const value of [2, 3]) await store.getOrCreate('order', 'items.update', { value });
+    assert.equal(host.floor, 3);
+    online = false;
+    const older = await open(restored);
+    assert.equal(await older.getOrCreate('order', 'items.update', { value: 1 }), first, 'without a connection the store works, and cannot know');
+    for (const value of [4, 5, 6]) await older.getOrCreate('order', 'items.update', { value });
+    await store.getOrCreate('order', 'items.update', { value: 7 });
+    assert.equal(host.floor, 3);
+    online = true;
+    await store.syncRollbackAnchor();
+    assert.equal(host.floor, 4, 'the server learns what the phone did without a connection');
+    await assert.rejects(older.syncRollbackAnchor(), /Offline request identity rollback detected/);
+    await assert.rejects(older.getOrCreate('order', 'items.update', { value: 1 }), /store closed/);
+    await assert.rejects(open(restored), /Offline request identity rollback detected/);
+    assert.equal(host.floor, 4);
+  } finally {
+    for (const store of stores) store.close();
     await rm(s.dir, { recursive: true, force: true });
   }
 });

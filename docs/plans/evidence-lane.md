@@ -12,11 +12,6 @@ Detail moved out of `TODO.md` so each task stays within the 4-line schema. Each 
 - Checked with evidence: the full SDK integration with a third-party package built outside the repository (third-party-extension.test.mjs, ported from the hardening branch on 2026-11-26; 1 of 2 boxes)
 - Blocked on: the production environment; revocation latency under load and the behaviour during a database outage are measured locally and in CI (two nodes, 32 concurrent checks, the failover drill; postgres-extension-approval-operations.test.mjs), the box needs the same measurement in production
 
-## TASK-026
-
-- In repo: done: TASK-043 (every rejected JSON Schema keyword with a decision in docs/business-data.md#keywords-the-form-editor-rejects, and `default` and `readOnly` built and tested; the P2-03 box is checked)
-- Blocked on: a provider sandbox; staged outcomes against a real external provider, including an ambiguous timeout reconciled without a duplicate effect
-
 ## TASK-027
 
 - Checked with evidence: the migration of clients older than the IndexedDB version fence (offline-legacy-clients.test.mjs)
@@ -26,7 +21,8 @@ Detail moved out of `TODO.md` so each task stays within the 4-line schema. Each 
 ## TASK-028
 
 - In repo: done: TASK-045 (ADR 0012 refuses a general definition-migration registry and records how a version 3 ships) and TASK-046 (`PostgresPromotionSigningAudit` with an operator credential, an append-only service role and a key holder refused; both P2-05 boxes are checked)
-- Blocked on: production; an online migration on a production-sized dataset with writers active, and production authorization of promotion
+- Checked with evidence: a larger, online migration with writers active (`migrateOnline`, 200,000 records with four processes writing, 2026-12-25)
+- Blocked on: production; production authorization of promotion
 
 ## TASK-029
 
@@ -35,25 +31,30 @@ Detail moved out of `TODO.md` so each task stays within the 4-line schema. Each 
 
 ## TASK-030
 
-- Checked with evidence: the shared PostgreSQL run registry (postgres-run-nodes.test.mjs, postgres-run-lifecycle-foundation.test.mjs)
-- Blocked on: production scheduling of workers and coordination between nodes including node failure; a provider account for the safe replay of external effects after recovery
+- Checked with evidence: the shared PostgreSQL run registry (postgres-run-nodes.test.mjs, postgres-run-lifecycle-foundation.test.mjs) and the safe replay of external effects (postgres-run-github-provider.test.mjs against GitHub's REST API, 2026-12-24)
+- Done outside production: a worker crash, a rollout, a killed node and a node cut off from the network, in kind (`run-supervisor.sh`, `node-failure.sh`)
+- Blocked on: production scheduling of workers and coordination between nodes including node failure
 
 ## TASK-031
 
 - Checked with evidence: the provider list (2 of 3 boxes)
-- Blocked on: provider accounts; a live or sandbox delivery, including a retry, captured for each of the twelve adapters that have not yet delivered (GitHub has delivered ping and push)
+- In repo: done: GitHub has delivered through a tunnel, and GitLab, Sentry and Svix deliver from their own servers every week (`.github/workflows/webhook-servers.yml`)
+- Blocked on: provider accounts; a live or sandbox delivery, including a retry, captured for each of the nine adapters that have not yet delivered: Shopify, Stripe, Slack, Twilio, Linear, PagerDuty, Paddle, Discord and SendGrid. For Paddle, change something real in a sandbox account: the events of its simulator are refused on purpose
 
 ## TASK-032
 
-- Blocked on: production scheduling of the recovery worker and production storage; provider accounts for the conformance run of each provider the agents may call
+- In repo: done: GitHub's REST API passed the conformance run and a recovery from a real ambiguous timeout on 2026-12-24 (docs/agent-action-journal.md#ambiguous-outcomes-at-an-external-provider)
+- Blocked on: production scheduling of the recovery worker and production storage; the owner's list of the providers the agents may call, and an account or a sandbox for the conformance run of each
 
 ## TASK-033
 
-- Blocked on: the owner's review of the draft evaluation labels, the production embedder and the agreed thresholds; production deployment of the chosen per-tenant indexes and measurement at production sizes
+- Prepared for the owner: docs/plans/memory-evaluation-review.md, with a proposal for each of the four decisions (labels, mix, embedding model, thresholds) and six embedding models measured on 2026-12-25
+- Blocked on: the owner's decisions on that sheet; production deployment of the chosen per-tenant indexes and measurement at production sizes
 
 ## TASK-034
 
-- Blocked on: the target environment; deployment-grade availability (automatic failover) of the revocation and audit stores, the target's certificate issuer and trust distribution, and the production identity provider checked against docs/jwt-capability-auth.md#identity-provider-requirements
+- Done outside production: automatic failover of the revocation and audit stores, with detection time (`postgres-failover.yml`, 2026-12-25)
+- Blocked on: the target environment; the same failover on its database, the target's certificate issuer and trust distribution, and the production identity provider checked against docs/jwt-capability-auth.md#identity-provider-requirements
 
 ## TASK-035
 
@@ -61,15 +62,15 @@ Detail moved out of `TODO.md` so each task stays within the 4-line schema. Each 
 
 ## TASK-036
 
-- Checked with evidence: disconnected replication (1 of 5 boxes)
-- In repo: TASK-047 (every security-relevant PostgreSQL store anchored outside its database; today revocations, approvals, the audits and the release floor have library anchors, the agent stores none)
-- Blocked on: production scheduling of the poller and production identity for source and target
+- Checked with evidence: disconnected replication (1 of 4 boxes)
+- In repo: done: TASK-047 and FEAT-053 (ADR 0014: the agent stores accept anchors outside their database, as revocations, approvals, the audits and the release floor already did) and TASK-052 (ADR 0013: the offline executions and recovery stores do too; request keys and slots stay unanchored on purpose)
+- Blocked on: production scheduling of the poller, anchors supplied for the stores that run in production, and production identity for source and target
 
 ## TASK-037
 
-- Checked with evidence: broader admission enforcement (1 of 7 boxes)
-- In repo: TASK-047; the Data Plane already keeps its release-floor and revocation-epoch anchors on a PersistentVolumeClaim in the signed-jwt-tls-revocation-fresh-anchor-example overlay, enforced by the admission policy
-- Blocked on: the target cluster; identity and certificate operations, automatic failover of the revocation and release-floor stores, and the validation run (the OpenShift Local attempt stopped at 11 GB of node memory)
+- Checked with evidence: broader admission enforcement (1 of 5 boxes)
+- In repo: done: TASK-047 (see TASK-036); the Data Plane keeps its release-floor and revocation-epoch anchors on a PersistentVolumeClaim in the signed-jwt-tls-revocation-fresh-anchor-example overlay, enforced by the admission policy
+- Blocked on: the target cluster; identity and certificate operations, a failover of the revocation and release-floor stores there (done outside production, see TASK-034), and the validation run (the OpenShift Local attempt stopped at 11 GB of node memory)
 
 ## TASK-038
 
@@ -81,10 +82,11 @@ Detail moved out of `TODO.md` so each task stays within the 4-line schema. Each 
 
 ## TASK-040
 
-- Checked with evidence: the shared cost budget across nodes (1 of 5 boxes)
+- Checked with evidence: the shared cost budget across nodes (1 of 4 boxes)
 - Blocked on: production; provider-side limits on each production provider (OpenAI-compatible providers are done), trace propagation and retention, and broader metrics and coordination
 
 ## TASK-041
 
-- Checked with evidence: real provider contracts under crash (staged-s3-provider.test.mjs and action-s3-provider-crash.test.mjs against SeaweedFS, ported from the hardening branch on 2026-11-26; 1 of 4 boxes); weekly: PostgreSQL 14 to 17 with pgvector, Linux arm64
-- Blocked on: production; managed stores, a node taken down in production, a real network partition between a node and the database, and an arm64 node pool
+- Checked with evidence: real provider contracts under crash (staged-s3-provider.test.mjs and action-s3-provider-crash.test.mjs against SeaweedFS, ported from the hardening branch on 2026-11-26; 1 of 3 boxes); weekly: PostgreSQL 14 to 17 with pgvector, Linux arm64
+- Done outside production: a node cut off from the database, or from the whole network, in kind (`node-failure.sh`, 2026-12-24); runs across a database cluster that fails over by itself (`postgres-failover.yml`, 2026-12-25)
+- Blocked on: production; managed stores, a node taken down in production, and an arm64 node pool

@@ -1,6 +1,9 @@
+// A worker is killed in the middle of an external effect, and then the PostgreSQL primary. The promoted standby still has the run with its
+// action journal, token budget and checkpoints, so another worker finishes the run without repeating the effect.
+// Opt-in: APP_MIXER_TEST_POSTGRES_FAILOVER=docker (a primary and a standby container) or patroni (a cluster that promotes by itself).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fork, execFileSync } from 'node:child_process';
+import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
@@ -13,6 +16,8 @@ import { PostgresAgentTokenBudgetFoundation } from '../dist/postgres/postgres-to
 import { PostgresAgentCheckpointerFoundation } from '../dist/postgres/postgres-checkpointer-foundation.js';
 import { PostgresAgentApprovalsFoundation } from '../dist/postgres/postgres-agent-approvals-foundation.js';
 import { PostgresAgentWorkerFoundation } from '../dist/postgres/postgres-worker-foundation.js';
+import { failoverTests, startCluster } from '../../core/test/fixtures/postgres-cluster.mjs';
+
 const transaction = pool => async operation => {
   const client = await pool.connect();
   try {
@@ -28,23 +33,17 @@ const transaction = pool => async operation => {
   }
 };
 
-test('synchronous PostgreSQL promotion preserves a shared run and reconciles its external effect', { skip: process.env.APP_MIXER_TEST_HA_FAILOVER !== '1', timeout: 120000 }, async () => {
-  const schema = 'shared_failover_' + randomUUID().replaceAll('-', ''),
-    url = process.env.APP_MIXER_TEST_POSTGRES_URL,
-    standbyUrl = process.env.APP_MIXER_TEST_HA_STANDBY_URL,
+const skip = !failoverTests && 'set APP_MIXER_TEST_POSTGRES_FAILOVER=docker or patroni to run';
+test('synchronous PostgreSQL promotion preserves a shared run and reconciles its external effect', { skip, timeout: 420000 }, async () => {
+  const cluster = await startCluster(),
+    { url } = cluster,
+    schema = 'shared_failover_' + randomUUID().replaceAll('-', ''),
     scope = { tenantId: 'tenant', agentId: 'agent' },
     definitions = new SqliteAgentDefinitions(':memory:');
-  if (url !== 'postgresql://postgres@127.0.0.1:56367/postgres' || standbyUrl !== 'postgresql://postgres@127.0.0.1:56368/postgres')
-    throw Error('Failover requires the dedicated disposable PostgreSQL pair');
   let admin = new pg.Pool({ connectionString: url }),
     pool = new pg.Pool({ connectionString: url, options: `-c search_path=${schema}` });
   const config = { query: (sql, args) => pool.query(sql, args), transaction: operation => transaction(pool)(operation) };
   try {
-    for (const container of ['app-mixer-ha-recovery-primary', 'app-mixer-ha-recovery-standby'])
-      assert.equal(execFileSync('docker', ['inspect', '--format', '{{index .Config.Labels "app-mixer.test"}}', container], { encoding: 'utf8', timeout: 30000 }).trim(), 'ha-recovery');
-    const replication = await admin.query("SELECT state,sync_state,current_setting('synchronous_commit') AS commit_mode FROM pg_stat_replication");
-    assert.equal(replication.rows.length, 1);
-    assert.deepEqual(replication.rows[0], { state: 'streaming', sync_state: 'sync', commit_mode: 'remote_apply' });
     await admin.query(`CREATE SCHEMA "${schema}"`);
     const triggers = new PostgresAgentTriggerFoundation(config),
       runs = new PostgresAgentRunLifecycleFoundation(config);
@@ -59,10 +58,10 @@ test('synchronous PostgreSQL promotion preserves a shared run and reconciles its
     const { runId } = await triggers.enqueue(
       scope,
       { sourceId: 'manual', principalId: 'person', eventId: 'crash', eventType: 'manual', payload: {} },
-      { definitionVersion: 1, maxAttempts: 3, deadline: Date.now() + 60000, maxPending: 10 }
+      { definitionVersion: 1, maxAttempts: 3, deadline: Date.now() + 300000, maxPending: 10 }
     );
     const child = fork(fileURLToPath(new URL('./fixtures/crash-postgres-shared-worker.mjs', import.meta.url)), [], {
-      env: { ...process.env, TEST_SCHEMA: schema, TEST_RUN_ID: runId },
+      env: { ...process.env, APP_MIXER_TEST_POSTGRES_URL: url, TEST_SCHEMA: schema, TEST_RUN_ID: runId },
       stdio: ['ignore', 'ignore', 'pipe', 'ipc']
     });
     let stderr = '',
@@ -96,10 +95,10 @@ test('synchronous PostgreSQL promotion preserves a shared run and reconciles its
     }
     await pool.end();
     await admin.end();
-    execFileSync('docker', ['stop', '--time', '0', 'app-mixer-ha-recovery-primary'], { timeout: 30000 });
-    execFileSync('docker', ['exec', '-u', 'postgres', 'app-mixer-ha-recovery-standby', 'pg_ctl', '-D', '/var/lib/postgresql/data', 'promote'], { timeout: 30000 });
-    admin = new pg.Pool({ connectionString: standbyUrl });
-    pool = new pg.Pool({ connectionString: standbyUrl, options: `-c search_path=${schema}` });
+    await cluster.killPrimary();
+    await cluster.promote();
+    admin = new pg.Pool({ connectionString: url });
+    pool = new pg.Pool({ connectionString: url, options: `-c search_path=${schema}` });
     assert.equal((await admin.query('SELECT pg_is_in_recovery() AS standby')).rows[0].standby, false);
     let run = await runs.get(scope, runId);
     assert.equal(run.status, 'running');
@@ -200,8 +199,7 @@ test('synchronous PostgreSQL promotion preserves a shared run and reconciles its
     assert.equal((await pool.query('SELECT count(*)::int AS n FROM test_effects')).rows[0].n, 1);
   } finally {
     definitions.close();
-    await pool.end();
-    await admin.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
-    await admin.end();
+    await Promise.allSettled([pool.end(), admin.end()]);
+    await cluster.cleanup();
   }
 });

@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { type AgentRunScope } from './durable-runs.js';
-import { openDatabase } from '@app-mixer/shared';
+import { installSchema, openDatabase } from '@app-mixer/shared';
 import { isIdentifier, isNonNegativeInteger } from '../validation.js';
 import { AgentError } from '../errors.js';
 
@@ -88,7 +88,7 @@ export class SqliteAgentNotices {
     this.db = openDatabase(path);
     try {
       this.db.exec('PRAGMA busy_timeout=5000');
-      ensureAgentNoticeSchema(this.db);
+      installSchema(this.db, () => ensureAgentNoticeSchema(this.db));
     } catch (error) {
       this.db.close();
       throw error;
