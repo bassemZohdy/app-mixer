@@ -52,7 +52,7 @@ const client = (base, headers) => async (method, path, body) => {
   return text ? JSON.parse(text) : undefined;
 };
 
-/** The open-source Svix server, whose authors started the Standard Webhooks specification. It retries a failed delivery after one second. */
+/** The open-source Svix server, whose authors started the Standard Webhooks specification. It retries a failed delivery after about two seconds. */
 export async function startSvix() {
   const servers = await group('svix');
   try {
@@ -66,7 +66,8 @@ export async function startSvix() {
         SVIX_CACHE_TYPE: 'memory',
         SVIX_JWT_SECRET: randomUUID(),
         SVIX_WHITELABEL_HEADERS: true,
-        SVIX_RETRY_SCHEDULE: '[1,1]',
+        // Svix waits up to a fifth less than that. After one second, a repeat could fall into the second of the first attempt and have the same signature.
+        SVIX_RETRY_SCHEDULE: '[2,2]',
         SVIX_WHITELIST_SUBNETS: `["${servers.gateway}/32"]`
       })
     ]);
