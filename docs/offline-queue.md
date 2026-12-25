@@ -122,7 +122,7 @@ Browsers delete what sites have stored when they need space, and a phone that is
 | `navigator.storage.persist()` prevents it for | installed sites, and the ten that matter most among those that are bookmarked, much used or allowed to send notifications | web apps on the Home Screen, and sites that the app or a device manager has named |
 | A backup of the phone holds | nothing of Chrome's sites, but all website data of an app with a WebView, unless the app excludes it | the data of each site, from its second day on |
 
-These are the rules in the source code of Chromium and WebKit on 2026-12-24. Safari has one more: it deletes the same data of a site on which nobody has tapped, clicked or typed for some time, counted in days on which the browser was used. By [WebKit's policy](https://webkit.org/tracking-prevention/) these are seven days, in that source code 30, and web apps on the Home Screen are exempt. Such rules can change, and people can also delete the data themselves.
+These are the rules in the source code of Chromium and WebKit on 2026-12-24. Chromium evicts nothing while all sites together use less than half of the space that is missing. Safari has one more rule: it deletes the same data of a site on which nobody has tapped, clicked or typed for some time, counted in days on which the browser was used. By [WebKit's policy](https://webkit.org/tracking-prevention/) these are seven days, in that source code 30, and web apps on the Home Screen are exempt. Such rules can change, and people can also delete the data themselves.
 
 `createDeviceRollbackAnchor` notices both, and the app still works without a connection. It keeps the floor in two places. The one in the browser shows even without a connection that the databases were evicted. The one on your server shows everything else, as soon as there is a connection and before anything is sent:
 
@@ -154,7 +154,7 @@ async function ask(path, options) {
 }
 ```
 
-- **Without a connection `read` returns `undefined`**, and the queue works with the floor on the device. If `read` throws, the queue stays closed.
+- **Without a connection `read` and `advance` return `undefined`**, and the queue works with the floor on the device. If `read` throws, the queue stays closed. Once the server has answered, and `advance` returns a true value whenever the server has the new counter, the anchor does not ask again while the page is open. The floor on the device is in `localStorage`, so the anchor works in a page, but not in a web worker or service worker.
 - **The server keeps the highest counter of each device for each store**, 0 for a new device. To recognise the device it needs a name that an eviction leaves: a cookie that the server itself has set (`HttpOnly`, with a long `Max-Age`), or in an app a name that the app keeps outside the page.
 - **Do not replace the anchor by the higher one of two counters.** An older copy that works on without a connection soon has a higher counter than the server knows, and would pass. The anchor therefore also remembers, beside the queue, what it has told the server. A floor that it does not remember comes from data that the device no longer has.
 

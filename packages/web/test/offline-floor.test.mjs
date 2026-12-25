@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
-import { IDBFactory } from 'fake-indexeddb';
+import { IDBDatabase, IDBFactory } from 'fake-indexeddb';
 import { EncryptedBrowserQueue } from '../dist/offline.js';
 import { createDeviceRollbackAnchor } from '../dist/offline-floor.js';
 import { EncryptedPublicationCache } from '../dist/offline-publications.js';
@@ -14,7 +14,7 @@ const key = await webcrypto.subtle.generateKey({ name: 'AES-GCM', length: 256 },
 
 /** A server that remembers one floor, and a phone that keeps its queue and may be without a connection. */
 function setUp() {
-  const server = { floor: 0, online: true, requests: 0, onRead: undefined, onAdvance: undefined },
+  const server = { floor: 0, online: true, asked: 0, told: 0, unheard: 0, onRead: undefined, onAdvance: undefined },
     phone = { indexedDB: new IDBFactory(), localStorage: memoryStorage() },
     anchor = (device = phone, name = 'queue') =>
       createDeviceRollbackAnchor({
@@ -22,15 +22,16 @@ function setUp() {
         ...device,
         read: async () => {
           if (!server.online) return undefined;
-          server.requests++;
+          server.asked++;
           await server.onRead?.();
           return server.floor;
         },
         advance: async counter => {
-          if (!server.online) return;
-          server.requests++;
+          if (!server.online) return void server.unheard++;
+          server.told++;
           server.floor = Math.max(server.floor, counter);
-          server.onAdvance?.();
+          await server.onAdvance?.();
+          return true;
         }
       }),
     open = (device = phone, rollbackAnchor = anchor(device)) =>
@@ -61,7 +62,7 @@ test('FEAT-056 the queue works without a connection, and the server learns the c
   const { server, work } = setUp();
   server.online = false;
   assert.deepEqual(await work(['a', 'b']), ['a', 'b']);
-  assert.deepEqual([server.floor, server.requests], [0, 0]);
+  assert.deepEqual([server.floor, server.asked, server.told], [0, 0, 0]);
   server.online = true;
   assert.deepEqual(await work(), ['a', 'b']);
   assert.equal(server.floor, 2);
@@ -69,11 +70,82 @@ test('FEAT-056 the queue works without a connection, and the server learns the c
   assert.equal(server.floor, 3);
 });
 
+test('FEAT-056 the server is asked until it has answered once, and from then on only told what has changed', async () => {
+  const { server, phone, open } = setUp(),
+    queue = await open(),
+    requests = async use => {
+      const before = [server.asked, server.told];
+      await use();
+      for (let count = 0; count < 5; count++) await queue.list();
+      return [server.asked - before[0], server.told - before[1], server.floor];
+    };
+  const add = name => () => queue.enqueue('save', name, {});
+  assert.deepEqual(await requests(add('a')), [0, 1, 1]);
+  assert.deepEqual(await requests(add('b')), [0, 1, 2]);
+  server.online = false;
+  assert.deepEqual(await requests(add('c')), [0, 0, 2]);
+  assert.deepEqual(await requests(add('d')), [0, 0, 2]);
+  assert.equal(server.unheard, 1, 'where the server does not answer, a change waits for it once');
+  server.online = true;
+  assert.deepEqual(await requests(() => {}), [1, 1, 4], 'the server learns what was done without a connection');
+  // A host that does not say whether the server has the counter is still told every change, and asked again.
+  queue.close();
+  let reached = true;
+  const quiet = createDeviceRollbackAnchor({
+    name: 'queue',
+    ...phone,
+    read: async () => (server.asked++, server.floor),
+    advance: async counter => reached && void (server.floor = counter)
+  });
+  await quiet.read();
+  for (const counter of [5, 6]) {
+    await quiet.advance(counter);
+    assert.equal(server.floor, counter);
+  }
+  reached = false;
+  await quiet.advance(7);
+  assert.equal(server.floor, 6);
+  reached = true;
+  const { asked } = server;
+  assert.deepEqual([await quiet.read(), server.floor, server.asked - asked], [7, 7, 1]);
+  // So is one whose request has failed.
+  const lost = createDeviceRollbackAnchor({ name: 'queue', ...phone, read: async () => server.floor, advance: () => Promise.reject(Error('connection lost')) });
+  await lost.read();
+  await assert.rejects(lost.advance(8), /connection lost/);
+  await assert.rejects(lost.read(), /connection lost/);
+});
+
+test('FEAT-056 what the server is told is on the disk before it hears of it', async t => {
+  const { server, work } = setUp(),
+    order = [],
+    { transaction } = IDBDatabase.prototype;
+  t.mock.method(IDBDatabase.prototype, 'transaction', function (stores, mode, options) {
+    const result = transaction.call(this, stores, mode, options);
+    if (stores === 'told' && mode === 'readwrite') result.addEventListener('complete', () => order.push(options?.durability));
+    return result;
+  });
+  server.onAdvance = () => void order.push(server.floor);
+  await work(['a', 'b']);
+  assert.deepEqual(order, ['strict', 1, 'strict', 2]);
+});
+
 test('FEAT-056 a browser that has evicted the databases and kept localStorage is noticed without a connection', async () => {
   const { server, phone, work } = setUp();
   await work(['a']);
   server.online = false;
   await assert.rejects(work([], { ...phone, indexedDB: new IDBFactory() }), rolledBack);
+});
+
+test('FEAT-056 a page that stays open notices without a connection that all its data was deleted', async () => {
+  const { server, phone, anchor, open } = setUp(),
+    rollbackAnchor = anchor(),
+    queue = await open(phone, rollbackAnchor);
+  await queue.enqueue('save', 'a', {});
+  queue.close();
+  server.online = false;
+  for (const { name } of await phone.indexedDB.databases()) await new Promise((resolve, reject) => Object.assign(phone.indexedDB.deleteDatabase(name), { onsuccess: resolve, onerror: reject }));
+  phone.localStorage.items.clear();
+  await assert.rejects(open(phone, rollbackAnchor), rolledBack);
 });
 
 test('FEAT-056 lost data and an older copy are noticed at the first contact, although more has changed since than was lost', async () => {
@@ -118,10 +190,25 @@ test('FEAT-056 after a decision the device goes on with what it has, or starts a
   await anchor(older).reset();
   assert.deepEqual(await work(['d'], older), ['d']);
   assert.equal(server.floor, 1);
-  // From then on it notices as before.
+  // From then on it notices as before, also a copy that has changed more than it lost.
   const backup = await copy(older);
   await work(['e'], older);
+  server.online = false;
+  await work(['f', 'g'], backup);
+  server.online = true;
   await assert.rejects(work([], backup), rolledBack);
+  // An answer of the server that comes after the decision no longer counts.
+  const late = anchor(older);
+  await late.read();
+  const { answer, asked } = Object.fromEntries(['answer', 'asked'].map(name => [name, Promise.withResolvers()]));
+  server.onAdvance = () => (asked.resolve(), answer.promise);
+  const telling = late.advance(9);
+  await asked.promise;
+  await late.reset();
+  server.floor = 0;
+  answer.resolve();
+  await telling;
+  assert.equal(await late.read(), 0);
 });
 
 test('FEAT-056 nothing is reported where nothing is missing', async () => {
@@ -244,8 +331,13 @@ test('FEAT-056 in random histories everything that is missing is noticed, and no
       devices = 0,
       reports = 0,
       count = 0,
+      page,
       adding,
       backup;
+    const leave = () => {
+      page?.close();
+      page = undefined;
+    };
     const floorOf = device => floors.get(device) ?? { counter: 0, knows: [], report: undefined },
       anchor = () =>
         createDeviceRollbackAnchor({
@@ -253,14 +345,16 @@ test('FEAT-056 in random histories everything that is missing is noticed, and no
           ...phone,
           read: async () => (server.online ? floorOf(phone.id).counter : undefined),
           advance: async counter => {
+            if (!server.online) return undefined;
             const before = floorOf(phone.id);
-            if (!server.online || counter <= before.counter) return;
+            if (counter <= before.counter) return true;
             // Every operation raises the counter by one, so it tells which operations the report stands for.
             const state = [phone.knows, phone.has, [...phone.has, adding]].find(({ length }) => length === counter);
             assert.ok(state, `counter ${counter}`);
             floors.set(phone.id, { counter, knows: [...new Set([...before.knows, ...state])], report: ++reports });
             phone.reports = [...phone.reports, reports];
             if (random(5) === 0) throw Error('no answer');
+            return true;
           }
         }),
       stored = async () => {
@@ -281,6 +375,7 @@ test('FEAT-056 in random histories everything that is missing is noticed, and no
     for (let step = 0; step < 30; step++) {
       const kind = random(12),
         at = `run ${run}, step ${step}`;
+      if (kind <= 2) leave();
       if (kind === 0) backup = { ...phone, ...(await copy(phone)) };
       else if (kind === 1 && backup) phone = { ...backup, ...(await copy(backup)) };
       else if (kind === 2) phone = random(2) ? { ...phone, ...restart() } : { ...phone, indexedDB: new IDBFactory(), has: [] };
@@ -292,12 +387,8 @@ test('FEAT-056 in random histories everything that is missing is noticed, and no
         adding = `${run}-${++count}`;
         let problem;
         try {
-          const queue = await open(phone, anchor());
-          try {
-            await queue.enqueue('save', adding, { name: adding });
-          } finally {
-            queue.close();
-          }
+          page ??= await open(phone, anchor());
+          await page.enqueue('save', adding, { name: adding });
         } catch (error) {
           problem = error.message;
         }
@@ -312,15 +403,19 @@ test('FEAT-056 in random histories everything that is missing is noticed, and no
           noticed++;
           // Someone decides to go on with what is there. For the server this is a new device.
           if (random(2)) {
+            leave();
             await anchor().reset();
             phone = { ...phone, id: ++devices, knows: [], reports: [] };
           }
         } else if (problem !== 'no answer') {
           assert.equal(problem, undefined, at);
+          if (server.online) assert.equal(floorOf(phone.id).counter, has.length, `${at}: the server knows it`);
           accepted++;
         }
+        if (random(2)) leave();
       }
     }
+    leave();
   }
   assert.ok(noticed > 40 && accepted > 200, `${noticed} noticed, ${accepted} accepted`);
 });

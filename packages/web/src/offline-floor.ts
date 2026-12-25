@@ -7,7 +7,10 @@ export type DeviceRollbackAnchorOptions = {
   name: string;
   /** The highest counter that the server has from this device, 0 for a new device, or undefined if the server cannot be reached. */
   read(): Promise<number | undefined>;
-  /** Tells the server a higher counter. It must keep the highest one. */
+  /**
+   * Tells the server a higher counter. It must keep the highest one. Resolves to true, or to another true value such as the answer, once the server has it.
+   * After anything else the server is asked again.
+   */
   advance(counter: number): Promise<unknown>;
   indexedDB?: IDBFactory;
   localStorage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -33,9 +36,12 @@ export function createDeviceRollbackAnchor(options: DeviceRollbackAnchorOptions)
   const ask = options.read.bind(options),
     tell = options.advance.bind(options),
     item = `${DATABASE}:${name}`;
-  // Whether the server has answered the last check, and this device still knew the floor. Without that, it must not tell the server anything: it would then
-  // remember a floor that comes from newer data than its own.
-  let current = false;
+  // Whether this device remembered the floor when the server last answered. Without that, it must not tell the server anything: it would then remember a floor
+  // that comes from newer data than its own.
+  let current = false,
+    // The highest counter that the server certainly has. Only this device raises it, so it need not be asked again while the page is open.
+    confirmed: number | undefined,
+    resets = 0;
 
   // The highest counter that this device has reached. localStorage is what Chromium keeps when it evicts the databases.
   const reached = (): number => {
@@ -43,8 +49,9 @@ export function createDeviceRollbackAnchor(options: DeviceRollbackAnchorOptions)
     if (!valid(value)) throw Error('Invalid device rollback floor');
     return value;
   };
-  // The highest counter that this device has told the server, or has tried to. It is in IndexedDB, so that it survives a crash as the queue itself does, and is
-  // lost and restored together with it. Only this device raises the floor on the server. A floor that it does not remember comes from data it no longer has.
+  // The highest counter that this device has told the server, or has tried to. It is in IndexedDB, so that it is lost and restored together with the queue, and
+  // is on the disk before the server hears of it, so that a phone that loses power does not forget it. A floor that the device does not remember therefore comes
+  // from data that it no longer has.
   const told = async (change?: (store: IDBObjectStore) => void): Promise<number> => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
       const request = factory.open(DATABASE, 1);
@@ -54,7 +61,7 @@ export function createDeviceRollbackAnchor(options: DeviceRollbackAnchorOptions)
     });
     try {
       return await new Promise((resolve, reject) => {
-        const transaction = db.transaction('told', change ? 'readwrite' : 'readonly'),
+        const transaction = db.transaction('told', change ? 'readwrite' : 'readonly', { durability: 'strict' }),
           store = transaction.objectStore('told');
         change?.(store);
         const request = store.get(name);
@@ -72,24 +79,30 @@ export function createDeviceRollbackAnchor(options: DeviceRollbackAnchorOptions)
         if (!(request.result >= counter)) store.put(counter, name);
       };
     });
-    await tell(counter);
+    const before = resets;
+    let heard = false;
+    try {
+      heard = Boolean(await tell(counter));
+    } finally {
+      if (before === resets) confirmed = heard ? Math.max(confirmed ?? 0, counter) : undefined;
+    }
   };
   return {
     async read() {
-      let known = false;
-      try {
-        const floor = await ask();
+      let floor = confirmed;
+      if (floor === undefined) {
+        current = false;
+        floor = await ask();
         if (floor === undefined) return reached();
         if (!valid(floor)) throw Error('Invalid server rollback floor');
         // Read after the answer, because another tab may just have told the server more. No counter reaches this floor, so the store reports the rollback.
         if (floor > (await told())) return Number.MAX_SAFE_INTEGER;
-        const own = reached();
-        if (own > floor) await report(own);
-        known = true;
-        return Math.max(own, floor);
-      } finally {
-        current = known;
+        current = true;
+        confirmed = Math.max(confirmed ?? 0, floor);
       }
+      const own = reached();
+      if (own > floor) await report(own);
+      return Math.max(own, floor);
     },
     async advance(counter) {
       if (!valid(counter)) throw Error('Invalid device rollback floor');
@@ -97,7 +110,8 @@ export function createDeviceRollbackAnchor(options: DeviceRollbackAnchorOptions)
       if (current) await report(counter);
     },
     async reset() {
-      current = false;
+      resets++;
+      confirmed = undefined;
       await told(store => store.delete(name));
       storage.removeItem(item);
     }
