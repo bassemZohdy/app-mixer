@@ -88,6 +88,29 @@ async function restore(fixture) {
       .split(/ApplicationExitInfo #1:/)[0]
       .replace(/\s+/g, ' ')
       .slice(0, 700);
+  /** What is on the screen, how important the app is to Android, and what the system has said about both. */
+  const foreground = async () => {
+    const look = (command, pattern, last = 40) =>
+      adb('shell', command).then(
+        text =>
+          `--- ${command}\n${text
+            .split('\n')
+            .filter(line => pattern.test(line))
+            .slice(-last)
+            .map(line => line.trim().slice(0, 300))
+            .join('\n')}`,
+        error => `--- ${command}: ${error.message}`
+      );
+    return (
+      await Promise.all([
+        look('dumpsys window', /mCurrentFocus|mFocusedApp|mAwake|isKeyguardShowing/),
+        look('dumpsys activity activities', /ResumedActivity|mLastPausedActivity|\* Hist|state=|mSleeping/),
+        look(`dumpsys activity processes ${host}`, /\*APP\*|oom|curAdj|setAdj|ProcState|cached=|adjType/i),
+        look('ps -A -o PID,STAT,ETIME,NAME', /launcher|systemui|storagehost/),
+        look('logcat -d -b events,system,crash -t 20000', /\bam_(anr|crash|kill|proc_died|proc_start)|wm_|ANR in|Displayed|timed? ?out|has died|Killing|FATAL/i, 120)
+      ])
+    ).join('\n');
+  };
   /** The cookies that the WebView has written to the disk. */
   const stored = async () => {
     const folder = await mkdtemp(join(tmpdir(), 'storage-loss-'));
@@ -118,7 +141,7 @@ async function restore(fixture) {
         await pause(1000);
         await adb('shell', 'am', 'kill', host);
         if (!(await running())) break;
-        if (Date.now() > deadline) throw Error('The app does not end in the background');
+        if (Date.now() > deadline) throw Error(`The app does not end in the background\n${await foreground()}`);
       }
       console.log(`the app was ${before}; after it went to the background: ${await stored()}`);
     },
