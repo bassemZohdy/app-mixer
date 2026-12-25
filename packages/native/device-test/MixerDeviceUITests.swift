@@ -182,8 +182,7 @@ final class MixerDeviceUITests: XCTestCase {
     XCTAssertEqual(bar.value as? String, "25%", "The progress bar should announce a quarter")
     let typed = "A" + String(repeating: "1234567890", count: 4)
     let code = app.textFields["Code"]
-    code.tap()
-    code.typeText(typed)
+    enter(typed, into: code)
     XCTAssertEqual(code.value as? String, typed)
     let typedPlaces = places(app, landscape: false)
     XCTAssertTrue(same(typedPlaces, portrait), "Typing should not move the layout: \(typedPlaces) instead of \(portrait)")
@@ -212,6 +211,44 @@ final class MixerDeviceUITests: XCTestCase {
     checkForm(large)
     XCTAssertGreaterThan(large["line"]!.height, 1.3 * oneLine, "The system font size should have an effect")
     report("Form with a very large system font passed")
+  }
+
+  /// Temporary measurement: how often very fast typing arrives out of order, in this renderer's field and in plain React Native fields.
+  func testFastTyping() {
+    let app = XCUIApplication()
+    openChecks(app)
+    app.buttons["Measure typing"].tap()
+    let typed = "A" + String(repeating: "1234567890", count: 4)
+    let ways = [("plain", "Plain"), ("controlled", "Controlled"), ("renderer", "Code"), ("renderer, first character alone", "Code")]
+    var rounds = 0
+    var right: [String: Int] = [:]
+    let end = Date().addingTimeInterval(240)
+    while Date() < end {
+      rounds += 1
+      for (way, label) in ways {
+        app.buttons["New fields"].tap()
+        let field = app.textFields[label]
+        if way.hasSuffix("alone") {
+          enter(typed, into: field)
+        } else {
+          field.tap()
+          field.typeText(typed)
+        }
+        let text = field.value as? String ?? ""
+        if text == typed { right[way, default: 0] += 1 } else { report("Typing round \(rounds), \(way): \(text)") }
+      }
+    }
+    report("Typing arrived in order in \(rounds) rounds: \(right)")
+  }
+
+  /// Types the first character, and the rest once the field shows it.
+  private func enter(_ text: String, into field: XCUIElement) {
+    let first = String(text.prefix(1))
+    field.tap()
+    field.typeText(first)
+    let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", first), object: field)
+    XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: 10), .completed, "The first character should appear")
+    field.typeText(String(text.dropFirst()))
   }
 
   private func report(_ message: String) {
