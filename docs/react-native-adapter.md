@@ -66,4 +66,6 @@ Repeated references to the same component within a layout receive distinct, stab
 
 Each created surface has a separate rendering identity. Deleting and recreating a surface resets its component state even when both messages are delivered in the same React batch; React Native for Web tests this behavior.
 
+The iOS workflow builds the app only for the processor of the machine, opens it once before the tests, and each test waits until iOS can read the screen, because the first start on a busy simulator can take more than a minute.
+
 The narrow nested-row scenario passed on the [Android emulator](https://github.com/bassemZohdy/app-mixer/actions/runs/41433985698) and [iOS simulator](https://github.com/bassemZohdy/app-mixer/actions/runs/41441375957). The device fixtures also include a same-batch surface recreation scenario; its device results must be checked separately.
