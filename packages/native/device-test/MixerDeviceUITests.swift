@@ -182,7 +182,8 @@ final class MixerDeviceUITests: XCTestCase {
     XCTAssertEqual(bar.value as? String, "25%", "The progress bar should announce a quarter")
     let typed = "A" + String(repeating: "1234567890", count: 4)
     let code = app.textFields["Code"]
-    enter(typed, into: code)
+    code.tap()
+    code.typeText(typed)
     XCTAssertEqual(code.value as? String, typed)
     let typedPlaces = places(app, landscape: false)
     XCTAssertTrue(same(typedPlaces, portrait), "Typing should not move the layout: \(typedPlaces) instead of \(portrait)")
@@ -213,14 +214,24 @@ final class MixerDeviceUITests: XCTestCase {
     report("Form with a very large system font passed")
   }
 
-  /// Types the first character, and the rest once the field shows it.
-  private func enter(_ text: String, into field: XCUIElement) {
-    let first = String(text.prefix(1))
-    field.tap()
-    field.typeText(first)
-    let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", first), object: field)
-    XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: 10), .completed, "The first character should appear")
-    field.typeText(String(text.dropFirst()))
+  /// A barcode scanner types a whole code at once. React Native writes the text of a field with a `value` again meanwhile, and characters end up in the wrong
+  /// place or get lost, so the renderer gives its field one only a second after the last character. The second code arrives around that moment.
+  func testTypingAtOnce() {
+    let app = XCUIApplication()
+    openChecks(app)
+    app.buttons["Check typing"].tap()
+    let code = "A" + String(repeating: "1234567890", count: 4)
+    let field = app.textFields["Code"]
+    for round in 1...20 {
+      app.buttons["New form"].tap()
+      field.tap()
+      field.typeText(code)
+      XCTAssertEqual(field.value as? String, code, "Round \(round)")
+      Thread.sleep(forTimeInterval: Double(round % 5) * 0.2)
+      field.typeText(code)
+      XCTAssertEqual(field.value as? String, code + code, "Round \(round), second code")
+    }
+    report("20 rounds of typing at once passed")
   }
 
   private func report(_ message: String) {

@@ -99,10 +99,25 @@ const subscribeForm = surface(
   { number: '', code: '', uploaded: 0.25 }
 );
 
+/** The form, which can be started again. The tests type whole codes into it at once, as a barcode scanner does. */
+function Typing() {
+  const [round, setRound] = useState(0);
+  return (
+    <View>
+      <Pressable accessibilityRole="button" accessibilityLabel="New form" style={{ padding: 8 }} onPress={() => setRound(round + 1)}>
+        <Text>New form</Text>
+      </Pressable>
+      <Renderer key={round} subscribe={subscribeForm} />
+    </View>
+  );
+}
+
 export default function Checks() {
   const [error, setError] = useState('');
   const [sent, setSent] = useState('');
+  const [typing, setTyping] = useState(false);
   const onError = problem => setError(`FAIL renderer: ${problem?.message ?? problem}`);
+  if (typing) return <Typing />;
   return (
     <View>
       <LayoutParity onError={onError} />
@@ -111,6 +126,9 @@ export default function Checks() {
       </View>
       <Text allowFontScaling={false}>{sent}</Text>
       <Text allowFontScaling={false}>{error}</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel="Check typing" style={{ padding: 8 }} onPress={() => setTyping(true)}>
+        <Text allowFontScaling={false}>Check typing</Text>
+      </Pressable>
     </View>
   );
 }

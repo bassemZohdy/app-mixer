@@ -495,7 +495,7 @@ export class NativeSurfaceStore {
 type ReactRuntime = {
   createElement: (type: any, props: any, ...children: any[]) => any;
   useRef: <T>(value: T) => { current: T };
-  useState: <T>(value: T) => [T, (value: T) => void];
+  useState: <T>(value: T) => [T, (value: T | ((previous: T) => T)) => void];
   useEffect: (effect: () => void | (() => void), deps: unknown[]) => void;
 };
 export type NativeA2UIProps = {
@@ -618,6 +618,32 @@ export function createReactNativeA2UIComponent(
         ...(sized && child.controls ? { flexGrow: 1, flexBasis: child.controls } : {})
       }
     }));
+  };
+  /**
+   * A text field for iOS. There React Native writes the text of a field that has a `value` once more after the first characters that someone types, and then puts the cursor back.
+   * Of characters that arrive at that moment, as from a barcode scanner, some end up behind the cursor or get lost. So this field gets a `value` only when something other than typing
+   * has changed its text. While someone types, it keeps the text that it was given last as `defaultValue`, which React Native leaves alone. After a second without typing it is given
+   * its present text, because React Native writes the given text again when the font size of the system changes. It also does so with a new style, which comes with the present text.
+   */
+  const IosTextInput = ({ value, onChangeText, ...props }: { value: string; onChangeText: (text: string) => void; multiline: boolean; style?: unknown }): any => {
+    const look = JSON.stringify([props.multiline, props.style]),
+      [text, setText] = React.useState({ given: value, shown: value, look }),
+      current = text.shown === value && text.look === look;
+    React.useEffect(() => {
+      const give = () => setText({ given: value, shown: value, look });
+      if (!current) return give();
+      if (text.given === value) return;
+      const pause = setTimeout(give, 1000);
+      return () => clearTimeout(pause);
+    }, [value, look, current, text.given]);
+    return React.createElement(primitives.TextInput, {
+      ...props,
+      ...(current ? { defaultValue: text.given } : { value }),
+      onChangeText: (shown: string) => {
+        setText(before => ({ ...before, shown }));
+        onChangeText(shown);
+      }
+    });
   };
   return function NativeA2UI({ subscribe, onError, onAction, variantStyles }: NativeA2UIProps): any {
     const [surfaces, setSurfaces] = React.useState<Array<{ surface: NativeSurface; key: number; renderRoot?: NativeNode | undefined }>>([]),
@@ -743,7 +769,7 @@ export function createReactNativeA2UIComponent(
           primitives.View,
           { key, testID: node.id, ...(controlStyle ? { style: controlStyle } : {}) },
           React.createElement(primitives.Text, null, node.label),
-          React.createElement(primitives.TextInput, {
+          React.createElement(primitives.Platform?.OS === 'ios' ? IosTextInput : primitives.TextInput, {
             accessibilityLabel: node.label,
             value: node.value,
             ...(variantStyles?.TextField?.[node.variant ?? 'shortText'] ? { style: variantStyles.TextField[node.variant ?? 'shortText'] } : {}),

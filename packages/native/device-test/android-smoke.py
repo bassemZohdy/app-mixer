@@ -332,6 +332,16 @@ try:
     adb('shell', 'am', 'start', '-n', 'com.mixerdevice/.MainActivity')
     wait_for(kept, 'state after the app was in the background')
     print('Return from the background passed')
+    # A barcode scanner types a whole code at once, and sometimes a second one after it.
+    tap(wait_for(lambda nodes: find(nodes, **{'content-desc': 'Check typing'}), 'button for the typing check'))
+    for attempt in range(10):
+        tap(wait_for(lambda nodes: find(nodes, **{'content-desc': 'New form'}), 'button for a new form'))
+        tap(wait_for(lambda nodes: find(nodes, **{'class': 'android.widget.EditText', 'content-desc': 'Code', 'text': ''}), 'empty field'))
+        for codes in [1, 2]:
+            time.sleep(attempt % 5 * 0.2)
+            adb('shell', 'input', 'text', typed)
+            wait_for(lambda nodes, text=typed * codes: find(nodes, **{'content-desc': 'Code', 'text': text}), f'{codes} codes in round {attempt + 1}', 20)
+    print('10 rounds of typing at once passed')
     adb('shell', 'settings', 'put', 'system', 'font_scale', '2.0')
     open_checks()
     large = places()
