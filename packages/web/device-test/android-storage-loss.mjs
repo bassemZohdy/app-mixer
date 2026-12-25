@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { startStorageLossServer } from '../test/support/storage-loss-fixture.mjs';
+import { stopPlayServices } from './android-play-services.mjs';
 import { adb, diagnostics, prepareBrowser } from './android-device.mjs';
 import { runEvictionScenario, runRestoreScenario, visit } from './storage-loss-scenario.mjs';
 
@@ -68,24 +69,11 @@ async function eviction(fixture) {
   }
 }
 
-/**
- * Turns Google Play services off. A new emulator restarts them after some minutes, and Android then ends every app that uses something of theirs, such as the
- * fonts that a WebView asks for ("depends on provider com.google.android.gms/.fonts.provider.FontsProvider in dying proc"). The check does not need them.
- */
-async function stopPlayServices() {
-  const services = 'com.google.android.gms';
-  if (!(await adb('shell', 'pm', 'list', 'packages', services)).split(/\s+/).includes(`package:${services}`)) return;
-  assert.match(await adb('shell', 'pm', 'disable-user', '--user', '0', services), /new state: disabled-user/);
-  const running = async () => (await adb('shell', `pidof ${services} ${services}.persistent || true`)).trim();
-  for (const deadline = Date.now() + 30000; await running(); await pause(500)) if (Date.now() > deadline) throw Error('Google Play services do not end');
-  console.log('Google Play services are off');
-}
-
 async function restore(fixture) {
   const host = 'dev.appmixer.storagehost',
     apk = process.env.ANDROID_HOST_APK;
   if (!apk) throw Error('Set ANDROID_HOST_APK to the app that hosts/android/build.sh has built');
-  await stopPlayServices();
+  await stopPlayServices(adb);
   await adb('uninstall', host).catch(() => {});
   await adb('install', apk);
   console.log('WebView', ((await adb('shell', 'dumpsys', 'webviewupdate')).match(/Current WebView package.*/) ?? ['unknown'])[0]);
