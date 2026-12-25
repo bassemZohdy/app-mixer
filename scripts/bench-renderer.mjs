@@ -23,7 +23,7 @@ function messages() {
   const data = { t: Object.fromEntries(Array.from({ length: texts }, (_, n) => [n, 'text ' + n])), f: Object.fromEntries(Array.from({ length: fields }, (_, n) => [n, 'value ' + n])) };
   return { components, data, total: components.length };
 }
-function measure(forceRebuild) {
+function surface(forceRebuild) {
   const host = document.createElement('main'),
     registry = basicRegistry().register('Badge', (c, _child, _data, doc) => doc.createElement('span')),
     renderer = new A2UIRenderer(host, registry);
@@ -35,9 +35,27 @@ function measure(forceRebuild) {
   renderer.apply({ version: 'v0.9.1', createSurface: { surfaceId: 'main', catalogId: APP_MIXER_CATALOG } });
   renderer.apply({ version: 'v0.9.1', updateDataModel: { surfaceId: 'main', value: data } });
   renderer.apply({ version: 'v0.9.1', updateComponents: { surfaceId: 'main', components } });
-  const started = performance.now();
-  for (let n = 0; n < updates; n++) renderer.apply({ version: 'v0.9.1', updateDataModel: { surfaceId: 'main', path: '/f/' + (n % 199), value: 'typed ' + n } });
-  const ms = performance.now() - started;
-  return { mode: forceRebuild ? 'rebuild' : 'incremental', components: total, updates, totalMs: Number(ms.toFixed(1)), perUpdateMs: Number((ms / updates).toFixed(2)) };
+  const times = [];
+  const update = n => {
+    const started = performance.now();
+    renderer.apply({ version: 'v0.9.1', updateDataModel: { surfaceId: 'main', path: '/f/' + (n % 199), value: 'typed ' + n } });
+    return performance.now() - started;
+  };
+  const report = () => {
+    const middle = times.sort((a, b) => a - b)[Math.floor(times.length / 2)];
+    return {
+      mode: forceRebuild ? 'rebuild' : 'incremental',
+      components: total,
+      updates,
+      totalMs: Number(times.reduce((sum, ms) => sum + ms, 0).toFixed(1)),
+      perUpdateMs: Number(middle.toFixed(2))
+    };
+  };
+  return { update, times, report };
 }
-for (const force of [false, true]) console.log(JSON.stringify(measure(force)));
+// Both surfaces get their updates in turn, after a warm-up that is not counted, and the time of an update is the median. So neither the first runs of the code
+// nor a pause of a busy machine counts for one of them only.
+const surfaces = [surface(false), surface(true)];
+for (let n = 0; n < 10; n++) for (const { update } of surfaces) update(n);
+for (let n = 0; n < updates; n++) for (const { update, times } of surfaces) times.push(update(n + 10));
+for (const { report } of surfaces) console.log(JSON.stringify(report()));

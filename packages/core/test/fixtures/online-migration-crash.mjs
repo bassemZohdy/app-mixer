@@ -1,10 +1,12 @@
 // Runs an online migration and stands still in its middle, or in its last transaction, until it is killed.
-import { writeFileSync } from 'node:fs';
+import { renameSync, writeFileSync } from 'node:fs';
 import { SqliteDataProvider } from '../../dist/index.js';
 const [path, barrier, phase] = process.argv.slice(2),
   provider = new SqliteDataProvider(path);
 const hold = () => {
-  writeFileSync(barrier, phase);
+  // The test reads the file as soon as it exists, so it must never exist without its text.
+  writeFileSync(barrier + '.new', phase);
+  renameSync(barrier + '.new', barrier);
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
 };
 if (phase === 'switch') {

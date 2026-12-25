@@ -4,7 +4,7 @@ import XCTest
 final class MixerDeviceUITests: XCTestCase {
   func testBoundFieldAndAction() {
     let app = XCUIApplication()
-    app.launch()
+    start(app)
     let field = app.textFields["Name"]
     XCTAssertTrue(field.waitForExistence(timeout: 30), "Accessible name field should appear")
     XCTAssertEqual(field.value as? String, "Ada")
@@ -238,8 +238,26 @@ final class MixerDeviceUITests: XCTestCase {
     XCTContext.runActivity(named: message) { _ in }
   }
 
-  private func openChecks(_ app: XCUIApplication) {
+  /// Starts the app and waits until iOS can say what is on its screen. On a busy simulator this can take longer than the start itself, and a query made
+  /// before then fails the test at once ("kAXErrorServerNotFound") instead of waiting. A snapshot reports the same as an error, which can be tried again.
+  private func start(_ app: XCUIApplication) {
     app.launch()
+    let end = Date(timeIntervalSinceNow: 120)
+    var problem = ""
+    while Date() < end {
+      do {
+        _ = try app.snapshot()
+        return
+      } catch {
+        problem = error.localizedDescription
+        Thread.sleep(forTimeInterval: 1)
+      }
+    }
+    XCTFail("iOS could not read the screen of the app within two minutes: \(problem)")
+  }
+
+  private func openChecks(_ app: XCUIApplication) {
+    start(app)
     let more = app.buttons["More checks"]
     XCTAssertTrue(more.waitForExistence(timeout: 30))
     more.tap()
