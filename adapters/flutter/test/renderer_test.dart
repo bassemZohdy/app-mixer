@@ -7,6 +7,8 @@ import 'signed_plan_fixture.dart';
 import 'parity_scenario.dart';
 import 'accessibility_fixture.dart';
 import 'accessibility_parity.dart';
+import 'dimensions_fixture.dart';
+import 'dimensions_parity.dart';
 
 Map<String, Object?> message(String kind, Object payload) => {'version':'v0.9.1',kind:payload};
 void main() {
@@ -527,8 +529,7 @@ void main() {
       {'id':'right','component':'Text','text':'Right'}
     ]}));
     await tester.pump();
-    final row=find.ancestor(of:find.text('Left'),matching:find.byType(Row)).first;
-    final rowRect=tester.getRect(row),leftRect=tester.getRect(find.text('Left')),rightRect=tester.getRect(find.text('Right'));
+    final rowRect=tester.getRect(componentBox('root')),leftRect=tester.getRect(find.text('Left')),rightRect=tester.getRect(find.text('Right'));
     expect(rowRect.width,300);expect(leftRect.left,rowRect.left);expect(rightRect.right,rowRect.right);
     receive(message('updateComponents',{'surfaceId':'main','components':[
       {'id':'root','component':'Column','children':['left','right']}
@@ -642,17 +643,68 @@ void main() {
     expect(tester.getSize(find.text('Short')).width,lessThan(300));
     expect(errors,isEmpty);expect(tester.takeException(),isNull);
   });
-  test('rejects excessive nested intrinsic stretch atomically', () {
-    final store=FlutterSurfaceStore();store.apply(message('createSurface',{'surfaceId':'main','catalogId':appMixerCatalog}));
-    store.apply(message('updateComponents',{'surfaceId':'main','components':[{'id':'root','component':'Text','text':'Safe'}]}));
-    final components=<Map<String,dynamic>>[];
-    for(var i=0;i<6;i++){components.add({'id':i==0?'root':'n$i','component':i.isEven?'Column':'Row','align':'stretch','children':[i==5?'leaf':'n${i+1}']});}
-    components.add({'id':'leaf','component':'Text','text':'deep'});
-    expect(()=>store.apply(message('updateComponents',{'surfaceId':'main','components':components})),throwsFormatException);
-    expect(store.snapshot().single?.text,'Safe');
-    for(final c in components){c.remove('align');}
-    expect(()=>store.apply(message('updateComponents',{'surfaceId':'main','components':components})),throwsFormatException);
-    expect(store.snapshot().single?.text,'Safe');
+  testWidgets('shows deeply nested rows and columns, and lays them out quickly', verifyDeepNesting, timeout:const Timeout(Duration(seconds:60)));
+  testWidgets('fields and progress bars keep a usable width in every layout', verifyControlWidths);
+  test('the device copy of the layout reference matches the shared fixture', () {
+    expect(jsonDecode(dimensionsFixtureJson),jsonDecode(File('test/fixtures/dimensions.json').readAsStringSync()));
+  });
+  testWidgets('places every component of the shared layout reference as the browser does', (tester) async {
+    expect(await expectDimensionParity(tester),greaterThan(200));
+  });
+  testWidgets('a text or button at the root starts at the edge of its host', (tester) async {
+    late void Function(Object?) receive;
+    VoidCallback? subscribe(void Function(Object?) callback){receive=callback;return null;}
+    final errors=<Object>[];
+    for(final direction in TextDirection.values) {for(final kind in ['Text','Button']) {
+      await tester.pumpWidget(MaterialApp(key:UniqueKey(),home:Scaffold(body:Center(child:SizedBox(width:300,child:Directionality(textDirection:direction,child:AppMixerA2UI(subscribe:subscribe,onError:errors.add)))))));
+      receive(message('createSurface',{'surfaceId':'main','catalogId':appMixerCatalog}));
+      receive(message('updateComponents',{'surfaceId':'main','components':[
+        if(kind=='Button') {'id':'root','component':'Button','child':'label','action':{'event':{'name':'save'}}},
+        {'id':kind=='Button'?'label':'root','component':'Text','text':'Hello'}
+      ]}));
+      await tester.pump();
+      final host=tester.getRect(find.byType(AppMixerA2UI)),root=tester.getRect(kind=='Button'?find.byType(TextButton):find.text('Hello'));
+      expect(host.width,300);expect(root.width,lessThan(200));
+      expect(direction==TextDirection.ltr?root.left:root.right,direction==TextDirection.ltr?host.left:host.right,reason:'$kind $direction');
+    }}
+    expect(errors,isEmpty);expect(tester.takeException(),isNull);
+  });
+  testWidgets('an empty text takes no room and is no heading', (tester) async {
+    final semantics=tester.ensureSemantics();
+    late void Function(Object?) receive;
+    VoidCallback? subscribe(void Function(Object?) callback){receive=callback;return null;}
+    final errors=<Object>[];
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:AppMixerA2UI(subscribe:subscribe,onError:errors.add))));
+    receive(message('createSurface',{'surfaceId':'main','catalogId':appMixerCatalog}));
+    receive(message('updateComponents',{'surfaceId':'main','components':[
+      {'id':'root','component':'Column','children':['title','next']},
+      {'id':'title','component':'Text','variant':'h1','text':{'path':'/title'}},
+      {'id':'next','component':'Text','text':'Next'}
+    ]}));
+    await tester.pump();
+    expect(tester.getSize(componentBox('title')).height,0);
+    expect(find.byWidgetPredicate((widget)=>widget is Semantics && widget.properties.header==true),findsNothing);
+    receive(message('updateDataModel',{'surfaceId':'main','path':'/title','value':'Loaded'}));await tester.pump();
+    expect(tester.getSize(componentBox('title')).height,greaterThan(20));
+    expect(tester.getSemantics(find.text('Loaded')).getSemanticsData().flagsCollection.isHeader,isTrue);
+    expect(errors,isEmpty);expect(tester.takeException(),isNull);semantics.dispose();
+  });
+  testWidgets('a row lets an extension that measures itself during layout take the width it needs', (tester) async {
+    final registry=FlutterComponentRegistry()..register('self-measuring',(context,props)=>LayoutBuilder(builder:(context,constraints)=>const SizedBox(width:70,height:40)),(component)=>true);
+    late void Function(Object?) receive;
+    VoidCallback? subscribe(void Function(Object?) callback){receive=callback;return null;}
+    final errors=<Object>[];
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:Align(alignment:Alignment.topLeft,child:SizedBox(width:300,child:AppMixerA2UI(subscribe:subscribe,onError:errors.add,extensions:registry))))));
+    receive(message('createSurface',{'surfaceId':'main','catalogId':appMixerCatalog}));
+    receive(message('updateComponents',{'surfaceId':'main','components':[
+      {'id':'root','component':'Row','children':['chart','text']},
+      {'id':'chart','component':'self-measuring'},
+      {'id':'text','component':'Text','text':'A text that has to give up some of its width beside the chart'}
+    ]}));
+    await tester.pump();
+    expect(tester.takeException(),isNull);expect(errors,isEmpty);
+    expect(tester.getSize(componentBox('chart')).width,70);
+    expect(tester.getRect(componentBox('text')).left,70);expect(tester.getRect(componentBox('text')).right,closeTo(300,0.01));
   });
 
 }

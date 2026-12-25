@@ -23,6 +23,11 @@ const incrementalMissingChildFixture=<String,dynamic>{
   'modes':['spaceBetween','spaceAround','spaceEvenly'],
 };
 
+/// The box of a built-in component. Its key names the component and how often its parent has referenced it before.
+Finder componentBox(String id)=>id=='root'
+  ? find.descendant(of:find.byType(AppMixerA2UI),matching:find.byType(KeyedSubtree)).first
+  : find.byKey(ValueKey((id,0)));
+
 Future<void> verifyIncrementalMissingChildSpacing(WidgetTester tester) async {
   final fixture=incrementalMissingChildFixture;
   Map<String,Object?> message(String kind,Object payload)=>{'version':'v0.9.1',kind:payload};
@@ -35,7 +40,7 @@ Future<void> verifyIncrementalMissingChildSpacing(WidgetTester tester) async {
     final root=Map<String,dynamic>.from(fixture['root'] as Map)..['justify']=mode;
     receive(message('updateComponents',{'surfaceId':'main','components':[...(fixture['children'] as List),root]}));
     await tester.pump();
-    final rowFinder=find.ancestor(of:find.text('Left'),matching:find.byType(Row)).first,row=tester.getRect(rowFinder),left=tester.getRect(find.text('Left')),pending=tester.getRect(find.byKey(const ValueKey(('middle',0)))),right=tester.getRect(find.text('Right'));
+    final row=tester.getRect(componentBox('root')),left=tester.getRect(find.text('Left')),pending=tester.getRect(find.byKey(const ValueKey(('middle',0)))),right=tester.getRect(find.text('Right'));
     expect(row.width,closeTo(300,0.5),reason:'$mode row width');expect(pending.width,0,reason:'$mode missing slot width');expect(pending.height,0,reason:'$mode missing slot height');
     final free=row.width-left.width-right.width,gap=mode=='spaceBetween'?free/2:mode=='spaceAround'?free/3:free/4,start=mode=='spaceAround'?gap/2:mode=='spaceEvenly'?gap:0.0;
     expect(left.left-row.left,closeTo(start,1.0),reason:'$mode left position');
@@ -94,7 +99,7 @@ Future<void> verifyRowSpacing(WidgetTester tester) async {
   receive(message('updateComponents',{'surfaceId':'main','components':[{'id':'left','component':'Text','text':'Left'},{'id':'right','component':'Text','text':'Right'}]}));
   for(final mode in ['start','center','end','spaceBetween','spaceAround','spaceEvenly']){
     receive(message('updateComponents',{'surfaceId':'main','components':[{'id':'root','component':'Row','align':'start','justify':mode,'children':['left','right']}]}));await tester.pump();
-    final row=tester.getRect(find.ancestor(of:find.text('Left'),matching:find.byType(Row)).first),left=tester.getRect(find.text('Left')),right=tester.getRect(find.text('Right'));
+    final row=tester.getRect(componentBox('root')),left=tester.getRect(find.text('Left')),right=tester.getRect(find.text('Right'));
     final remaining=row.width-left.width-right.width;
     final expectedLeft=switch(mode){'center'=>remaining/2,'end'=>remaining,'spaceAround'=>remaining/4,'spaceEvenly'=>remaining/3,_=>0.0};
     final expectedGap=switch(mode){'spaceBetween'=>remaining,'spaceAround'=>remaining/2,'spaceEvenly'=>remaining/3,_=>0.0};
@@ -113,7 +118,7 @@ Future<void> verifyRowAlignment(WidgetTester tester) async {
   receive(message('updateComponents',{'surfaceId':'main','components':[{'id':'tall','component':'Text','variant':'h1','text':'Tall'},{'id':'short','component':'Text','variant':'caption','text':'Short'}]}));
   for(final align in ['start','center','end','stretch']){
     receive(message('updateComponents',{'surfaceId':'main','components':[{'id':'root','component':'Row','align':align,'children':['tall','short']}]}));await tester.pump();
-    final row=tester.getRect(find.ancestor(of:find.text('Tall'),matching:find.byType(Row)).first),small=tester.getRect(find.text('Short')),free=row.height-small.height;
+    final row=tester.getRect(componentBox('root')),small=tester.getRect(find.text('Short')),free=row.height-small.height;
     final expected=align=='center'?free/2:align=='end'?free:0.0;
     expect(small.top-row.top,closeTo(expected,1.0),reason:align);
     if(align=='stretch')expect(small.height,closeTo(row.height,1.0),reason:align);
@@ -247,7 +252,7 @@ Future<void> verifyNarrowRowParity(WidgetTester tester) async {
       {'id':'label','component':'Text','text':label}
     ]}});
     await tester.pump();expect(tester.takeException(),isNull);
-    final row=tester.getRect(find.ancestor(of:find.byType(TextButton),matching:find.byType(Row)).first),field=tester.getRect(find.byType(TextField)),button=tester.getRect(find.byType(TextButton));
+    final row=tester.getRect(componentBox('root')),field=tester.getRect(find.byType(TextField)),button=tester.getRect(find.byType(TextButton));
     expect(row.width,240);expect(field.left,greaterThanOrEqualTo(row.left-0.01));expect(field.right,lessThanOrEqualTo(row.right+0.01));expect(button.left,greaterThanOrEqualTo(row.left-0.01));expect(button.right,lessThanOrEqualTo(row.right+0.01));expect(tester.getSize(find.text(label)).height,greaterThan(20));
     expect(tester.getSemantics(find.byType(EditableText)).getSemanticsData().flagsCollection.isTextField,isTrue);expect(tester.getSemantics(find.byType(TextButton)).getSemanticsData().flagsCollection.isButton,isTrue);
     await tester.enterText(find.byType(TextField),'Grace');await tester.pumpAndSettle();expect(find.byType(TextButton).hitTestable(),findsOneWidget);await tester.tap(find.byType(TextButton));await tester.pumpAndSettle();
@@ -269,7 +274,7 @@ Future<void> verifyNarrowNestedRowParity(WidgetTester tester) async {
     {'id':'row','component':'Row','children':['three']},{'id':'three','component':'Text','text':labels[2]}
   ]}});
   await tester.pump();expect(tester.takeException(),isNull);
-  final parent=tester.getRect(find.ancestor(of:find.text(labels[0]),matching:find.byType(Row)).last);
+  final parent=tester.getRect(componentBox('root'));
   expect(parent.width,240);
   for(final label in labels){final box=tester.getRect(find.text(label));expect(box.left,greaterThanOrEqualTo(parent.left-0.01));expect(box.right,lessThanOrEqualTo(parent.right+0.01));expect(box.height,greaterThan(20));}
   expect(errors,isEmpty);expect(tester.takeException(),isNull);
@@ -440,4 +445,55 @@ Future<void> verifyProgressBarParity(WidgetTester tester) async {
   expect(errors,isNotEmpty,reason:'invalid definitions are rejected and reported');
   expect(find.byType(LinearProgressIndicator),findsOneWidget,reason:'the rejected update keeps the surface');
   expect(errors.last,isA<FormatException>());
+}
+
+/// Fields and progress bars have no width of their own, so a layout must not make them as narrow as the text beside or above them.
+Future<void> verifyControlWidths(WidgetTester tester) async {
+  Map<String,Object?> message(String kind,Object payload)=>{'version':'v0.9.1',kind:payload};
+  Map<String,Object?> field(String id)=>{'id':id,'component':'TextField','label':'Name','value':{'path':'/$id'}};
+  Map<String,Object?> layout(String kind,String id,List<String> children,[String? align])=>{'id':id,'component':kind,'children':children,if(align!=null) 'align':align};
+  const text={'id':'text','component':'Text','text':'Text'},bar={'id':'bar','component':'Progress','label':'Bar','value':{'path':'/bar'}};
+  late void Function(Object?) receive;
+  VoidCallback? subscribe(void Function(Object?) callback){receive=callback;return null;}
+  final errors=<Object>[];
+  await tester.pumpWidget(MaterialApp(home:Scaffold(body:Align(alignment:Alignment.topLeft,child:SizedBox(width:300,child:AppMixerA2UI(subscribe:subscribe,onError:errors.add,onAction:(_){}))))));
+  Future<Rect Function(String)> show(List<Map<String,Object?>> components) async {
+    receive(message('createSurface',{'surfaceId':'main','catalogId':appMixerCatalog}));
+    receive(message('updateDataModel',{'surfaceId':'main','value':{'bar':40}}));
+    receive(message('updateComponents',{'surfaceId':'main','components':components}));
+    await tester.pump();expect(errors,isEmpty);expect(tester.takeException(),isNull);
+    final boxes={for(final id in components.map((component)=>component['id'] as String).where((id)=>id!='label')) id:tester.getRect(componentBox(id))};
+    receive(message('deleteSurface',{'surfaceId':'main'}));await tester.pump();
+    return (id)=>boxes[id]!;
+  }
+  var box=await show([layout('Row','root',['text','a']),text,field('a')]);
+  expect(box('a').left,closeTo(box('text').right,0.01),reason:'a field follows the text');expect(box('a').right,closeTo(box('root').right,0.01),reason:'and takes the rest of the row');
+  box=await show([layout('Row','root',['left','right']),layout('Column','left',['a','b']),layout('Column','right',['c','d']),for(final id in ['a','b','c','d']) field(id)]);
+  for(final id in ['a','b','c','d']) {expect(box(id).width,closeTo(150,0.01),reason:'$id has half of the row');}
+  box=await show([layout('Row','root',['card','text']),{'id':'card','component':'Card','child':'a'},field('a'),text]);
+  expect(box('a').right,closeTo(box('text').left,0.01),reason:'a field in a card takes the rest of the row');
+  box=await show([layout('Row','root',['column','text']),layout('Column','column',['bar']),bar,text]);
+  expect(box('bar').right,closeTo(box('text').left,0.01),reason:'a progress bar takes the rest of the row');expect(box('bar').width,greaterThan(150));
+  box=await show([layout('Column','root',['card'],'center'),{'id':'card','component':'Card','child':'form'},layout('Column','form',['text','a','b','button']),text,field('a'),field('b'),
+    {'id':'button','component':'Button','child':'label','action':{'event':{'name':'save'}}},{'id':'label','component':'Text','text':'Go'}]);
+  expect(box('card').width,greaterThanOrEqualTo(150),reason:'a centered form is not as narrow as its button');expect(box('card').center.dx,closeTo(box('root').center.dx,0.01));
+  for(final id in ['a','b']) {expect(box(id).width,closeTo(box('card').width,0.01),reason:'$id fills the form');}
+}
+
+/// Rows and columns may be nested as deeply as in the browser, and their layout must not take twice as long for each level.
+Future<void> verifyDeepNesting(WidgetTester tester) async {
+  const levels=98;
+  late void Function(Object?) receive;
+  VoidCallback? subscribe(void Function(Object?) callback){receive=callback;return null;}
+  final errors=<Object>[];
+  await tester.pumpWidget(MaterialApp(home:Scaffold(body:SingleChildScrollView(child:AppMixerA2UI(subscribe:subscribe,onError:errors.add)))));
+  receive({'version':'v0.9.1','createSurface':{'surfaceId':'main','catalogId':appMixerCatalog}});
+  receive({'version':'v0.9.1','updateComponents':{'surfaceId':'main','components':[
+    for(var i=0;i<levels;i++) {'id':i==0?'root':'n$i','component':i.isEven?'Column':'Row','children':[if(i.isEven) 'line$i',i==levels-1?'leaf':'n${i+1}']},
+    for(var i=0;i<levels;i+=2) {'id':'line$i','component':'Text','text':'Line $i'},
+    {'id':'leaf','component':'Text','text':'Deep'}
+  ]}});
+  await tester.pump();
+  expect(errors,isEmpty);expect(tester.takeException(),isNull);
+  expect(tester.getRect(find.text('Deep')).top,greaterThanOrEqualTo(tester.getRect(find.text('Line ${levels-2}')).bottom));
 }
