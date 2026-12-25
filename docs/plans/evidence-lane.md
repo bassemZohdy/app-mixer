@@ -46,8 +46,8 @@ Detail moved out of `TODO.md` so each task stays within the 4-line schema. Each 
 
 ## TASK-033
 
-- Prepared for the owner: docs/plans/memory-evaluation-review.md, with a proposal for each of the four decisions (labels, mix, embedding model, thresholds) and six embedding models measured on 2026-12-25
-- Blocked on: the owner's decisions on that sheet; production deployment of the chosen per-tenant indexes and measurement at production sizes
+- Decided by the owner on 2026-12-25: the labels, their mix, EmbeddingGemma 2 for production, and the thresholds (docs/plans/memory-evaluation-review.md); `local-models.yml` enforces them
+- Blocked on: production deployment of the chosen per-tenant indexes and measurement at production sizes
 
 ## TASK-034
 

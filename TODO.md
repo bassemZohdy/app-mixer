@@ -45,7 +45,7 @@
 - [ ] **TASK-033** · P2 · mid · Close the configurable memory adapter evidence gaps (legacy P2-10)
   - Done when: every Still-to-prove box of P2-10 in docs/acceptance-checklists.md is checked with attached evidence; `node --test packages/cli/test/process-files.test.mjs`
   - Links: Ref: docs/plans/evidence-lane.md#task-033 · Lane: evidence
-  - State: next: the owner decides on docs/plans/memory-evaluation-review.md
+  - State: next: the per-tenant indexes in production
 
 - [ ] **TASK-034** · P2 · mid · Close the identity, authorization, audit and isolation evidence gaps (legacy P3-01)
   - Done when: every Still-to-prove box of P3-01 in docs/acceptance-checklists.md is checked with attached evidence; `node --test packages/cli/test/process-files.test.mjs`

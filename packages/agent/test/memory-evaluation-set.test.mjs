@@ -1,4 +1,4 @@
-// Runs the draft labelled memory evaluation set (fixtures/memory-evaluation-set.json) through every retrieval mode
+// Runs the labelled memory evaluation set (fixtures/memory-evaluation-set.json) through every retrieval mode
 // on PostgreSQL with pgvector, among 900 synthetic distractor memories, and compares the approximate (HNSW) index
 // with exact search. The first test embeds with a deterministic local reference (hashed words and character trigrams),
 // so its numbers are a regression baseline for the harness. The second embeds with a real model, behind any API that is
@@ -65,8 +65,7 @@ const distractor = n => {
   return `Ticket ${n}: ${Array.from({ length: 9 }, pick).join(' ')}.`;
 };
 
-// Proposed floors for this reference embedder (a regression gate). Production thresholds must be set by the owner
-// for the chosen embedding model, from the report this test prints.
+// Floors for this reference embedder (a regression gate). The scores that a deployment must reach are `required`, below.
 // Lexical search requires every query token, so it is scored on the keyword cases' exact-term queries; the natural
 // questions are also reported for lexical search, without a floor, to show that limitation.
 const floors = {
@@ -149,7 +148,7 @@ async function evaluate(t, embedder, floors) {
       );
       const missed = r.cases.filter(result => result.recall < 1).map(result => result.id);
       if (missed.length) t.diagnostic(`${name} incomplete: ${missed.join(', ')}`);
-      for (const [metric, floor] of Object.entries(floors[name])) assert.ok(r[metric] >= floor, `${name} ${metric} ${r[metric]} is below the proposed floor ${floor}`);
+      for (const [metric, floor] of Object.entries(floors[name])) assert.ok(r[metric] >= floor, `${name} ${metric} ${r[metric]} is below the floor ${floor}`);
     }
     assert.equal(reports.indexed.cases.length, set.cases.length);
     assert.equal(reports['lexical keywords'].cases.length, 8);
@@ -160,12 +159,12 @@ async function evaluate(t, embedder, floors) {
   }
 }
 
-test('the draft memory evaluation set runs in every mode and the HNSW index matches exact search', { skip: !url && 'set APP_MIXER_TEST_POSTGRES_URL to run against PostgreSQL', timeout: 600000 }, t =>
+test('the memory evaluation set runs in every mode and the HNSW index matches exact search', { skip: !url && 'set APP_MIXER_TEST_POSTGRES_URL to run against PostgreSQL', timeout: 600000 }, t =>
   evaluate(t, { modelId: 'reference-v1', dimensions: DIMENSIONS, embed: async text => embed(text) }, floors)
 );
 
-// Proposed for whichever embedding model production will use (docs/plans/memory-evaluation-review.md).
-const proposed = {
+// Agreed by the product owner on 2026-12-25, for production's EmbeddingGemma 2 and any model that replaces it (docs/plans/memory-evaluation-review.md).
+const required = {
   semantic: { meanRecall: 0.95, meanReciprocalRank: 0.95 },
   hybrid: {},
   indexed: { meanRecall: 0.95, meanReciprocalRank: 0.95, meanExactRecall: 0.97 },
@@ -180,7 +179,7 @@ const prefixes = {
   'qwen3-embedding': { document: '', query: 'Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:' }
 };
 test(
-  'the draft memory evaluation set reaches the proposed scores with a real embedding model',
+  'the memory evaluation set reaches the required scores with a real embedding model',
   { skip: !(url && api && model) && 'set APP_MIXER_TEST_POSTGRES_URL, APP_MIXER_TEST_EMBEDDINGS_URL and APP_MIXER_TEST_EMBEDDINGS_MODEL', timeout: 600000 },
   async t => {
     const vectors = { document: new Map(), query: new Map() },
@@ -201,7 +200,7 @@ test(
         await request(queries, 'query');
       };
     await request(['a text'], 'document');
-    await evaluate(t, { modelId: model, dimensions: vectors.document.get('a text').length, embed: async (text, use) => vectors[use].get(text), prepare }, proposed);
+    await evaluate(t, { modelId: model, dimensions: vectors.document.get('a text').length, embed: async (text, use) => vectors[use].get(text), prepare }, required);
   }
 );
 
