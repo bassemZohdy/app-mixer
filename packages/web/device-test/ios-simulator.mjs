@@ -7,8 +7,8 @@ export const run = promisify(execFile);
 const simctl = async (...args) => (await run('xcrun', ['simctl', ...args], { timeout: 300000, maxBuffer: 16 * 1024 * 1024 })).stdout;
 
 /**
- * Picks and boots a simulator, and returns how to use it. A simulator goes on starting for a while after it says that it has booted, and one that must open a
- * page in that time often gets stuck until its next boot. So each boot is followed by `settleMs` without any command.
+ * Picks and boots a simulator, and returns how to use it. After some boots a simulator opens no page until it is booted again. When it was asked for a page at
+ * once after that, most restarts did not help either (43 of 58), and with a pause of `settleMs` all did (5 of 5). The pause does not prevent the first case.
  */
 export async function bootSimulator({ settleMs = 60000 } = {}) {
   const devices = JSON.parse(await simctl('list', 'devices', 'available', '-j')).devices,

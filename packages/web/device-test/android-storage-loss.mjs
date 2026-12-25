@@ -11,8 +11,8 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { startStorageLossServer } from '../test/support/storage-loss-fixture.mjs';
-import { stopPlayServices } from './android-play-services.mjs';
 import { adb, diagnostics, prepareBrowser } from './android-device.mjs';
+import { selectBackupTransport, showHome, stopPlayServices, waitUntilStarted } from './android-system.mjs';
 import { runEvictionScenario, runRestoreScenario, visit } from './storage-loss-scenario.mjs';
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms)),
@@ -73,13 +73,16 @@ async function restore(fixture) {
   const host = 'dev.appmixer.storagehost',
     apk = process.env.ANDROID_HOST_APK;
   if (!apk) throw Error('Set ANDROID_HOST_APK to the app that hosts/android/build.sh has built');
+  await waitUntilStarted(adb);
   await stopPlayServices(adb);
+  // The home screen uses Play services too, so Android may have ended it with them.
+  await showHome(adb);
   await adb('uninstall', host).catch(() => {});
   await adb('install', apk);
   console.log('WebView', ((await adb('shell', 'dumpsys', 'webviewupdate')).match(/Current WebView package.*/) ?? ['unknown'])[0]);
   // Android's own transport for tests keeps the backups on the device. These are the commands with which its documentation tests a backup.
   await adb('shell', 'bmgr', 'enable', 'true');
-  assert.match(await adb('shell', 'bmgr', 'transport', 'com.android.localtransport/.LocalTransport'), /Selected transport/);
+  await selectBackupTransport(adb, 'com.android.localtransport/.LocalTransport');
   await adb('shell', "settings put secure backup_local_transport_parameters 'is_encrypted=true'");
   const running = async () => (await adb('shell', `pidof ${host} || true`)).trim();
   /** Why Android says that the app has ended the last time. */
