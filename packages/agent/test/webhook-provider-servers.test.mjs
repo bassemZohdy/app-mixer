@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { createGitlabWebhookAdapter, createSentryWebhookAdapter, createStandardWebhookAdapter } from '../dist/index.js';
-import { waitFor } from './fixtures/postgres-cluster.mjs';
+import { waitFor } from '../../core/test/fixtures/postgres-cluster.mjs';
 import { source, webhookReceiver } from './fixtures/webhook-receiver.mjs';
 import { startGitlab, startSentry, startSvix } from './fixtures/webhook-servers.mjs';
 

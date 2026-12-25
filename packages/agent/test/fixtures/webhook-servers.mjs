@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
-import { waitFor } from './postgres-cluster.mjs';
+import { waitFor } from '../../../core/test/fixtures/postgres-cluster.mjs';
 
 const run = promisify(execFile);
 const docker = (...args) => run('docker', args, { maxBuffer: 10 ** 7 }).then(result => result.stdout.trim());
