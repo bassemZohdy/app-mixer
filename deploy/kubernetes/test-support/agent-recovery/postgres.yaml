@@ -7,7 +7,7 @@ spec:
   restartPolicy: Never
   containers:
     - name: postgres
-      image: pgvector/pgvector:0.8.7-pg16
+      image: pgvector/pgvector:1.0.0-pg16
       env:
         - { name: POSTGRES_USER, value: appmixer }
         - { name: POSTGRES_PASSWORD, value: test-only-password }
