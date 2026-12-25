@@ -7,7 +7,7 @@ on:
       - 'packages/agent/src/postgres/postgres-agent-runs.ts'
       - 'packages/core/test/postgres-*-failover.test.mjs'
       - 'packages/core/test/fixtures/postgres-cluster.mjs'
-      - 'packages/agent/test/postgres-run-failover.test.mjs'
+      - 'packages/agent/test/postgres-*-failover.test.mjs'
       - '.github/workflows/postgres-failover.yml'
   workflow_dispatch:
   push:
@@ -37,3 +37,4 @@ jobs:
         run: >
           node --test --test-concurrency=1 --test-reporter=spec packages/core/test/postgres-automatic-failover.test.mjs
           packages/core/test/postgres-revocation-failover.test.mjs packages/agent/test/postgres-run-failover.test.mjs
+          packages/agent/test/postgres-shared-failover.test.mjs

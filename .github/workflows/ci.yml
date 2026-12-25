@@ -131,7 +131,9 @@ jobs:
         if: matrix.node == '22'
         env:
           APP_MIXER_TEST_POSTGRES_FAILOVER: docker
-        run: node --test packages/core/test/postgres-revocation-failover.test.mjs packages/agent/test/postgres-run-failover.test.mjs
+        run: >
+          node --test packages/core/test/postgres-revocation-failover.test.mjs packages/agent/test/postgres-run-failover.test.mjs
+          packages/agent/test/postgres-shared-failover.test.mjs
       - name: A second real OIDC provider (Ory Hydra)
         if: matrix.node == '22'
         env:

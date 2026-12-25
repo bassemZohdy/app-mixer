@@ -18,7 +18,7 @@ Tests run against `dist`, so rebuild after editing `src`. Tests wait for conditi
 
 ## Opt-in tests
 
-Tests that need an external service are skipped unless their variable is set. CI runs all of them.
+Tests that need an external service are skipped unless their variable is set. CI runs all of them, except where the table says otherwise.
 
 | Variable | Needs | Command CI runs (see `.github/workflows/ci.yml`) |
 | --- | --- | --- |
@@ -31,12 +31,11 @@ Tests that need an external service are skipped unless their variable is set. CI
 | `APP_MIXER_TEST_GITHUB=1` (with `GITHUB_REPOSITORY=owner/name`, `GITHUB_TOKEN` and `APP_MIXER_TEST_POSTGRES_URL`) | A GitHub repository in which the token may create and delete labels (`issues: write`); the tests create about 40, named `app-mixer-…`, and delete them again | `node --test packages/core/test/staged-github-provider.test.mjs packages/agent/test/postgres-run-github-provider.test.mjs`, run by `external-provider.yml` |
 | `APP_MIXER_TEST_WEBHOOK_SERVERS=gitlab,sentry,svix` (or some of them) | Docker (pulls the server of each named provider; GitLab needs about 4 GB of memory, 5 GB of disk and some minutes to start) | `node --test packages/agent/test/webhook-provider-servers.test.mjs` |
 | `APP_MIXER_TEST_OLLAMA_CHAT_MODEL` (with `APP_MIXER_TEST_OLLAMA_URL`) | An Ollama server with that chat model pulled | `node --test packages/agent/test/openai-limited-model-provider.test.mjs` |
-| `APP_MIXER_TEST_HA_FAILOVER=1` (with `APP_MIXER_TEST_HA_STANDBY_URL` and `APP_MIXER_TEST_POSTGRES_URL`) | A PostgreSQL primary with a synchronous standby | `node --test packages/agent/test/postgres-shared-failover.test.mjs` |
 | `APP_MIXER_TEST_KIND_NODE_FAILURE=1` (with `APP_MIXER_TEST_KUBE_CONTEXT`, `APP_MIXER_TEST_POD_POSTGRES_URL`, `APP_MIXER_TEST_WORKER_IMAGE`, `APP_MIXER_TEST_FIRST_NODE` and `APP_MIXER_TEST_REPLACEMENT_NODE`) | A kind cluster with two worker nodes | `node --test packages/agent/test/postgres-shared-pod-recovery.test.mjs`, run by hand; the kind workflows run `run-supervisor.sh` and `node-failure.sh` instead |
 | `APP_MIXER_TEST_CONCURRENCY=1..32` | Nothing | `npm test` runs that many test files at once (default 8, on Windows no more than the machine has processors) |
 | `APP_MIXER_TEST_FILE_LIMIT_SECONDS=1..99999` | Nothing | `npm test` and `npm run coverage` stop a test file that is still running after that many seconds, name it with what it left open, and report it as failed (default 900) |
 | `APP_MIXER_TEST_POSTGRES_RESTORE=docker` | Docker (one PostgreSQL container) | `node --test packages/core/test/postgres-restore-rollback.test.mjs` |
-| `APP_MIXER_TEST_POSTGRES_FAILOVER=docker` or `patroni` | Docker. `docker` starts a PostgreSQL primary and a synchronous standby, which the test promotes. `patroni` starts three nodes that fail over by themselves, with etcd and HAProxy, and builds their image on first use | `node --test packages/core/test/postgres-revocation-failover.test.mjs packages/agent/test/postgres-run-failover.test.mjs`; with `patroni` also `packages/core/test/postgres-automatic-failover.test.mjs`, run by `postgres-failover.yml` |
+| `APP_MIXER_TEST_POSTGRES_FAILOVER=docker` or `patroni` | Docker. `docker` starts a PostgreSQL primary and a synchronous standby, which the test promotes. `patroni` starts three nodes that fail over by themselves, with etcd and HAProxy, and builds their image on first use | `node --test packages/core/test/postgres-revocation-failover.test.mjs packages/agent/test/postgres-run-failover.test.mjs packages/agent/test/postgres-shared-failover.test.mjs`; with `patroni` also `packages/core/test/postgres-automatic-failover.test.mjs`, run by `postgres-failover.yml` |
 
 CI caches the pinned images these tests start (`node .github/scripts/docker-images.mjs` lists them) with `actions/cache`, so a registry rate limit or slow pull does not fail a run. The Docker Compose outage test runs with `node deploy/local/compose-smoke.mjs`. The Kubernetes (`kubernetes.yml`), agent pod recovery (`agent-pod-recovery.yml`), Flutter (`flutter*.yml`) and React Native device workflows need kind, an Android emulator or an iOS simulator; run them from GitHub with `gh workflow run <workflow>.yml --ref <branch>`. On Windows use Git Bash and set `MSYS_NO_PATHCONV=1` when passing paths to `kind` or `docker`.
 
