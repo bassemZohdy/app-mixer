@@ -6,10 +6,12 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-// /app.html?do=start|work|open|accept|again. Any other step only looks at what is stored.
+// /app.html?do=start|work|open|accept|again. Any other step only looks at what is stored. The page renames itself, because a browser may open its last pages
+// again when it starts, and must not repeat the step.
 const app = `<!doctype html><meta charset="utf-8"><title>Offline app</title><p id="out">loading</p>
 <script type="module">
 const step=new URLSearchParams(location.search).get('do'),report={step};
+history.replaceState(null,'','/done');
 let online=true;
 const post=(path,body)=>fetch(path,{method:'POST',body:JSON.stringify(body)});
 try{
@@ -82,11 +84,12 @@ document.getElementById('out').textContent=JSON.stringify(report);await post('/r
 // Another site, which stores \`mb\` megabytes and is used after the app: /other.html?mb=60. Without \`mb\` it only looks at its data.
 const other = `<!doctype html><meta charset="utf-8"><title>Another site</title><p id="out">loading</p>
 <script type="module">
-const report={step:'other'};
+const report={step:'other'},megabytes=Number(new URLSearchParams(location.search).get('mb')??0);
+history.replaceState(null,'','/done');
 try{
  const db=await new Promise((resolve,reject)=>{const request=indexedDB.open('other',1);request.onupgradeneeded=()=>request.result.createObjectStore('files');request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
  const transact=(mode,run)=>new Promise((resolve,reject)=>{const transaction=db.transaction('files',mode),request=run(transaction.objectStore('files'));transaction.oncomplete=()=>resolve(request.result);transaction.onabort=()=>reject(transaction.error);});
- for(let file=0;file<Number(new URLSearchParams(location.search).get('mb')??0);file++){
+ for(let file=0;file<megabytes;file++){
   const bytes=new Uint8Array(1048576);for(let at=0;at<bytes.length;at+=65536)crypto.getRandomValues(bytes.subarray(at,at+65536));
   await transact('readwrite',store=>store.put(bytes.buffer,file));
  }
@@ -100,12 +103,12 @@ const device = request => /(?:^|; )device=([^;]+)/.exec(request.headers.cookie ?
   newDevice = () => ({ 'set-cookie': `device=${randomUUID()}; Max-Age=31536000; HttpOnly; SameSite=Lax` });
 
 /**
- * Serves both pages and the built modules on 127.0.0.1. `fixture.report` is what the open page has posted, `fixture.device` whether the app's page was asked
- * for by a `known` or a `new` device, `fixture.floors` the counters that the server remembers for every device, and `fixture.deliveries` everything that was
- * sent to it, repeated or not. Images at /wait answer once the page has reported, so that a headless browser that prints the page waits for it.
+ * Serves both pages and the built modules on 127.0.0.1. `fixture.reports` is what the pages have posted, by step, `fixture.device` whether the app's page was
+ * asked for by a `known` or a `new` device, `fixture.floors` the counters that the server remembers for every device, and `fixture.deliveries` everything that
+ * was sent to it, repeated or not. Images at /wait answer once a page has reported, so that a headless browser that prints the page waits for it.
  */
 export async function startStorageLossServer({ dist, port = 0 }) {
-  const fixture = { report: undefined, device: undefined, floors: {}, deliveries: [], waiting: [], port: 0, server: undefined };
+  const fixture = { reports: {}, device: undefined, floors: {}, deliveries: [], waiting: [], port: 0, server: undefined };
   const body = async request => {
     let text = '';
     for await (const chunk of request) text += chunk;
@@ -120,14 +123,14 @@ export async function startStorageLossServer({ dist, port = 0 }) {
       page = { '/app.html': app, '/other.html': other }[url.pathname],
       file = url.pathname.slice(1);
     if (page) {
-      fixture.report = undefined;
-      fixture.device = page === app ? (device(request) ? 'known' : 'new') : undefined;
-      response.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store', ...(fixture.device === 'new' && newDevice()) });
+      if (page === app) fixture.device = device(request) ? 'known' : 'new';
+      response.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store', ...(page === app && fixture.device === 'new' && newDevice()) });
       return response.end(page);
     }
-    if (url.pathname === '/wait') return fixture.report === undefined ? fixture.waiting.push(() => answer(response)) : answer(response);
+    if (url.pathname === '/wait') return Object.keys(fixture.reports).length ? answer(response) : fixture.waiting.push(() => answer(response));
     if (url.pathname === '/result') {
-      fixture.report = await body(request);
+      const report = await body(request);
+      fixture.reports[report.step] = report;
       answer(response);
       for (const done of fixture.waiting.splice(0)) done();
       return;

@@ -18,12 +18,13 @@ export async function visit(
   path,
   { host = '127.0.0.1', keepOpen = false, first = false } = {}
 ) {
-  fixture.report = undefined;
+  const step = new URL(path, 'http://local').searchParams.get('do') ?? 'other';
+  Object.assign(fixture, { reports: {}, device: undefined });
   await open(`http://${host}:${fixture.port}${path}`);
-  for (const deadline = Date.now() + reportLimitMs; fixture.report === undefined && Date.now() < deadline;) await pause(100);
-  const { report } = fixture;
-  if (report === undefined) throw Error(`${path}: ${name} did not report within ${reportLimitMs / 1000} s\n${(await diagnostics?.().catch(() => '')) ?? ''}`);
-  console.log(path, JSON.stringify({ device: fixture.device, ...report }));
+  for (const deadline = Date.now() + reportLimitMs; !fixture.reports[step] && Date.now() < deadline;) await pause(100);
+  if (!fixture.reports[step]) throw Error(`${path}: ${name} did not report within ${reportLimitMs / 1000} s\n${(await diagnostics?.().catch(() => '')) ?? ''}`);
+  const report = { device: fixture.device, ...fixture.reports[step] };
+  console.log(path, JSON.stringify(report));
   assert.equal(report.fatal, undefined, `${path}: ${report.fatal}`);
   if (!keepOpen) {
     await pause(first ? firstSettleMs : settleMs);
@@ -41,7 +42,7 @@ export async function runEvictionScenario({ evict, ownFloorSurvives, ...platform
   assert.deepEqual([report.publication, report.queue], [5, waiting]);
   await evict();
   report = await visit(platform, '/app.html?do=open');
-  assert.equal(fixture.device, 'known', 'the server recognises the device by its cookie');
+  assert.equal(report.device, 'known', 'the server recognises the device by its cookie');
   assert.equal(report.ownFloor, ownFloorSurvives, 'what is left in localStorage');
   // Without a connection only the device's own floor can tell. Where it was taken along, the app looks like one that was never used, and it works on.
   assert.deepEqual(report.offline, ownFloorSurvives ? noticed : { publication: 'none', queue: [] });
@@ -63,7 +64,7 @@ export async function runRestoreScenario({ backup, restore, ...platform }) {
   assert.deepEqual([report.sent, report.publication, report.queue.length, fixture.deliveries.length], [1, 6, 3, 1], 'the app goes on after the backup');
   await restore();
   report = await visit(platform, '/app.html?do=open');
-  assert.equal(fixture.device, 'known', 'the server recognises the device by its cookie');
+  assert.equal(report.device, 'known', 'the server recognises the device by its cookie');
   // Without a connection nothing can tell the older data from the current, because the device's own floor is as old. The app works on with it.
   assert.deepEqual(report.offline, { publication: 5, queue: waiting }, 'the restored data');
   assert.deepEqual(report.connected, noticed, 'the floor on the server reveals the older data at the first contact');
