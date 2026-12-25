@@ -148,7 +148,7 @@ jobs:
           node --test packages/cli/test/csp.test.mjs packages/cli/test/browser-accessibility-axe.test.mjs
           packages/cli/test/browser-page-layout.test.mjs packages/web/test/browser-accessibility-parity.test.mjs
           packages/web/test/browser-layout-parity.test.mjs packages/web/test/browser-accessibility-axe.test.mjs
-          packages/web/test/browser-offline-provisioning.test.mjs
+          packages/web/test/browser-offline-provisioning.test.mjs packages/web/test/browser-storage-loss.test.mjs
       - name: Backup restore rollback characterization
         if: matrix.node == '22'
         env:

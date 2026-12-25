@@ -1,0 +1,127 @@
+// Runs the storage-loss scenarios (storage-loss-scenario.mjs) on an Android emulator reached through adb:
+//   node android-storage-loss.mjs eviction   Chromium takes the app's databases away because the disk is nearly full, by its own rules
+//   node android-storage-loss.mjs restore    Android backs up and restores a small app that shows the page in a WebView (hosts/android)
+// Needs adb on the PATH and the built web package. `eviction` uses the browser ANDROID_BROWSER_PACKAGE, installed from ANDROID_BROWSER_APK if that is given,
+// fills the disk of the emulator for some minutes, and reads the browser's files, for which the image must allow `adb root`. `restore` needs the app that
+// hosts/android/build.sh has built, in ANDROID_HOST_APK. It does not use the browser, because Android backs up only a few settings of Chrome.
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { startStorageLossServer } from '../test/support/storage-loss-fixture.mjs';
+import { adb, diagnostics, prepareBrowser } from './android-device.mjs';
+import { runEvictionScenario, runRestoreScenario, visit } from './storage-loss-scenario.mjs';
+
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms)),
+  MB = 1024 * 1024;
+
+async function eviction(fixture) {
+  const name = process.env.ANDROID_BROWSER_PACKAGE || 'org.chromium.chrome',
+    browser = await prepareBrowser(name, process.env.ANDROID_BROWSER_APK),
+    platform = { fixture, name: 'Chromium on Android', open: browser.open, close: browser.close, diagnostics },
+    filler = '/data/local/tmp/storage-loss-filler';
+  const disk = async () => {
+    const [, total, , free] = (await adb('shell', 'df', '-k', '/data')).trim().split('\n').at(-1).trim().split(/\s+/);
+    return { total: Number(total) * 1024, free: Number(free) * 1024 };
+  };
+  const stored = async () => (await adb('shell', 'ls', `/data/data/${name}/app_chrome/Default/IndexedDB`)).split(/\s+/).filter(Boolean);
+  // Chromium wants to keep a tenth of the disk free, but at most 2 GB. Five minutes after a page has first used storage, and then every half an hour, it
+  // deletes the data of the sites that were not used for longest, until they make up for what is missing. It deletes nothing if all sites together use less
+  // than half of that. So another site stores 100 MB after the app, and the disk is filled until 90 MB are missing.
+  const evict = async () => {
+    await visit(platform, '/other.html?mb=100', { host: 'localhost' });
+    assert.ok(
+      (await stored()).some(site => site.includes(`127.0.0.1_${fixture.port}`)),
+      'the data of the app is there'
+    );
+    const fill = async () => {
+      await adb('shell', 'rm', '-f', filler);
+      const { total, free } = await disk(),
+        kept = Math.min(2048 * MB, total / 10) - 90 * MB;
+      await adb('shell', 'fallocate', '-l', String(Math.floor(free - kept)), filler);
+      console.log(`disk of ${Math.round(total / MB)} MB, filled from ${Math.round(free / MB)} to ${Math.round((await disk()).free / MB)} MB free`);
+    };
+    await fill();
+    const started = Date.now();
+    await visit(platform, '/other.html', { host: 'localhost', keepOpen: true });
+    for (;;) {
+      const sites = await stored(),
+        minutes = (Date.now() - started) / 60000;
+      if (!sites.some(site => site.includes(`127.0.0.1_${fixture.port}`))) {
+        console.log(`evicted after ${minutes.toFixed(1)} minutes; left: ${sites.join(' ') || 'nothing'}`);
+        break;
+      }
+      if (minutes > 8) throw Error(`Nothing was evicted in ${minutes.toFixed(1)} minutes: ${sites.join(' ')}, ${JSON.stringify(await disk())}`);
+      await pause(5000);
+    }
+    await browser.close();
+    await adb('shell', 'rm', '-f', filler);
+  };
+  try {
+    await runEvictionScenario({ ...platform, ownFloorSurvives: true, evict });
+  } finally {
+    await adb('shell', 'rm', '-f', filler).catch(() => {});
+    await browser.finish();
+  }
+}
+
+async function restore(fixture) {
+  const host = 'dev.appmixer.storagehost',
+    apk = process.env.ANDROID_HOST_APK;
+  if (!apk) throw Error('Set ANDROID_HOST_APK to the app that hosts/android/build.sh has built');
+  await adb('uninstall', host).catch(() => {});
+  await adb('install', apk);
+  console.log('WebView', ((await adb('shell', 'dumpsys', 'webviewupdate')).match(/Current WebView package.*/) ?? ['unknown'])[0]);
+  // Android's own transport for tests keeps the backups on the device. These are the commands with which its documentation tests a backup.
+  await adb('shell', 'bmgr', 'enable', 'true');
+  assert.match(await adb('shell', 'bmgr', 'transport', 'com.android.localtransport/.LocalTransport'), /Selected transport/);
+  await adb('shell', "settings put secure backup_local_transport_parameters 'is_encrypted=true'");
+  await runRestoreScenario({
+    fixture,
+    name: 'An app with a WebView on Android',
+    diagnostics,
+    open: url => adb('shell', `am start -S -n ${host}/.Host -d '${url}'`),
+    // The app goes to the background and ends there. Android does not back up an app that was stopped by force.
+    close: async () => {
+      await adb('shell', 'input', 'keyevent', 'KEYCODE_HOME');
+      for (const deadline = Date.now() + 60000; ;) {
+        await pause(1000);
+        await adb('shell', 'am', 'kill', host);
+        if (!(await adb('shell', `pidof ${host} || true`)).trim()) return;
+        if (Date.now() > deadline) throw Error('The app does not end in the background');
+      }
+    },
+    backup: async () => {
+      const result = await adb('shell', 'bmgr', 'backupnow', host);
+      assert.ok(result.includes(`Package ${host} with result: Success`), result);
+    },
+    // As on a new phone: Android puts the data back when the app is installed.
+    restore: async () => {
+      await adb('uninstall', host);
+      await adb('install', apk);
+    }
+  });
+  await adb('uninstall', host);
+}
+
+const checks = { eviction, restore },
+  check = checks[process.argv[2]];
+if (!check) throw Error(`Name a check: ${Object.keys(checks).join(' or ')}`);
+const fixture = await startStorageLossServer({ dist: fileURLToPath(new URL('../dist/', import.meta.url)) });
+try {
+  await adb('wait-for-device');
+  // This starts adb on the device again, which forgets its forwarded ports.
+  if (check === eviction) {
+    await adb('root');
+    for (const deadline = Date.now() + 60000; (await adb('shell', 'id', '-u').catch(() => '')).trim() !== '0';) {
+      if (Date.now() > deadline) throw Error('This image does not allow adb root');
+      await pause(1000);
+    }
+  }
+  await adb('reverse', `tcp:${fixture.port}`, `tcp:${fixture.port}`);
+  await check(fixture);
+} catch (error) {
+  console.log(await diagnostics().catch(String));
+  throw error;
+} finally {
+  fixture.server.closeAllConnections();
+  fixture.server.close();
+}

@@ -15,7 +15,7 @@ permissions:
 jobs:
   ios-browser-storage:
     runs-on: macos-15
-    # About 12 minutes, and longer when the simulator is stuck and has to be booted again.
+    # About 20 minutes, and longer when the simulator is stuck and has to be booted again.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,3 +29,7 @@ jobs:
           npm run build
       - name: Safari in an iOS Simulator
         run: node packages/web/device-test/ios-browser-storage.mjs
+      - name: Eviction, and backup and restore, in an app with a WKWebView
+        run: |
+          sh packages/web/device-test/hosts/ios/build.sh "$RUNNER_TEMP/host"
+          IOS_HOST_APP="$RUNNER_TEMP/host/Host.app" node packages/web/device-test/ios-storage-loss.mjs
