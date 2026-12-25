@@ -37,7 +37,8 @@ Detail moved out of `TODO.md` so each task stays within the 4-line schema. Each 
 ## TASK-031
 
 - Checked with evidence: the provider list (2 of 3 boxes)
-- Blocked on: provider accounts; a live or sandbox delivery, including a retry, captured for each of the twelve adapters that have not yet delivered (GitHub has delivered ping and push)
+- In repo: done: GitHub has delivered through a tunnel, and GitLab, Sentry and Svix deliver from their own servers every week (`.github/workflows/webhook-servers.yml`)
+- Blocked on: provider accounts; a live or sandbox delivery, including a retry, captured for each of the nine adapters that have not yet delivered: Shopify, Stripe, Slack, Twilio, Linear, PagerDuty, Paddle, Discord and SendGrid. For Paddle, change something real in a sandbox account: the events of its simulator are refused on purpose
 
 ## TASK-032
 

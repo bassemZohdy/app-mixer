@@ -40,7 +40,7 @@
 - [ ] **TASK-031** · P2 · mid · Close the event, webhook and scheduler activation evidence gaps (legacy P2-08)
   - Done when: every Still-to-prove box of P2-08 in docs/acceptance-checklists.md is checked with attached evidence; `node --test packages/cli/test/process-files.test.mjs`
   - Links: Ref: docs/plans/evidence-lane.md#task-031 · Lane: evidence
-  - State: next: one provider account at a time, in the order of docs/agent-event-ingress.md#supported-providers
+  - State: next: a test account with any of the nine providers that have not delivered yet (named in the plan)
 
 - [ ] **TASK-032** · P2 · mid · Close the action intent and outcome journal evidence gaps (legacy P2-09)
   - Done when: every Still-to-prove box of P2-09 in docs/acceptance-checklists.md is checked with attached evidence; `node --test packages/cli/test/process-files.test.mjs`
