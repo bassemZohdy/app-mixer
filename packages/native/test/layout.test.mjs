@@ -234,13 +234,10 @@ test('the comparison of the shared layouts notices what is wrong with a place', 
     compare = (os, changes = {}) => compareLayouts(reference, { ...browser, ...changes }, os);
   assert.deepEqual(compare('web'), { summary: '235 components, 39 of 39 layouts as in the browser, 0 known differences', problems: [] });
   // With the places of the browser, the listed differences are wrong.
-  for (const [os, listed] of [
-    ['android', 5],
-    ['ios', 8]
-  ]) {
+  for (const os of ['android', 'ios']) {
     const { summary, problems } = compare(os);
-    assert.equal(summary, `235 components, ${39 - listed} of 39 layouts as in the browser, 0 known differences`);
-    assert.equal(problems.length, listed);
+    assert.equal(summary, '235 components, 34 of 39 layouts as in the browser, 0 known differences');
+    assert.equal(problems.length, 5);
     for (const problem of problems) assert.match(problem, /is as in the browser, so it is no longer a known difference/);
   }
   const wrong = (os, change) => compare(os, change).problems.filter(problem => !problem.includes('no longer a known difference'));

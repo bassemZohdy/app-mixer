@@ -51,7 +51,7 @@ const setters = {
 };
 
 /** [font] gives a function for the width of a text in a style. */
-function build(element, places, os, font) {
+function build(element, places, font) {
   const node = Yoga.Node.createWithConfig(config),
     { fontSize, fontWeight, ...style } = styleOf(element);
   for (const [name, value] of Object.entries(style)) (setters[name] ?? assert.fail(`The style ${name} is not laid out here`))(node, value);
@@ -59,10 +59,10 @@ function build(element, places, os, font) {
     node.setMeasureFunc((width, mode) => {
       const room = mode === Yoga.MEASURE_MODE_UNDEFINED ? Infinity : width,
         { longest, count } = lines(element.children.join(''), font({ fontSize, fontWeight }), room);
-      // Android gives a text that wraps all the room it was offered, iOS only that of its longest line.
-      return { width: mode === Yoga.MEASURE_MODE_EXACTLY || (os === 'android' && count > 1 && room < Infinity) ? width : longest, height: count * fontSize * 1.5 };
+      // Android and iOS give a text that wraps all the room it was offered.
+      return { width: mode === Yoga.MEASURE_MODE_EXACTLY || (count > 1 && room < Infinity) ? width : longest, height: count * fontSize * 1.5 };
     });
-  else element.children.forEach((child, index) => node.insertChild(build(child, places, os, font), index));
+  else element.children.forEach((child, index) => node.insertChild(build(child, places, font), index));
   if (element.props.testID) places.set(element.props.testID, node);
   return node;
 }
@@ -78,9 +78,9 @@ function place(node) {
 }
 
 /** The places of the components of a tree in a host of the given width, by ID. */
-function layOut(tree, { width, direction, os, font }) {
+function layOut(tree, { width, direction, font }) {
   const nodes = new Map(),
-    root = build(tree, nodes, os, font);
+    root = build(tree, nodes, font);
   root.setWidth(width);
   root.calculateLayout(width, undefined, direction === 'rtl' ? Yoga.DIRECTION_RTL : Yoga.DIRECTION_LTR);
   const places = Object.fromEntries([...nodes].map(([id, node]) => [id, place(node)]));
@@ -88,18 +88,18 @@ function layOut(tree, { width, direction, os, font }) {
   return places;
 }
 
-for (const os of ['android', 'ios']) {
-  const places = {};
-  // In the font of the reference, every character is as wide as the text is high.
-  const font =
-    ({ fontSize }) =>
-    text =>
-      text.length * fontSize;
-  for (const { name, direction, components } of reference.cases) places[name] = layOut(elements(components), { width: reference.width, direction, os, font });
-  const { summary, problems } = compareLayouts(reference, places, os);
-  assert.deepEqual(problems, []);
-  console.log(`${os}: ${summary}`);
-}
+// In the font of the reference, every character is as wide as the text is high.
+const squares =
+  ({ fontSize }) =>
+  text =>
+    text.length * fontSize;
+const compared = compareLayouts(
+  reference,
+  Object.fromEntries(reference.cases.map(({ name, direction, components }) => [name, layOut(elements(components), { width: reference.width, direction, font: squares })])),
+  'android'
+);
+assert.deepEqual(compared.problems, []);
+console.log(`Android and iOS: ${compared.summary}`);
 
 // Rows as they occur in forms and lists. Their letters are as wide as those of Roboto, the font of Android: in thousandths of the font size, from the space to "~".
 const letters = {
@@ -130,36 +130,35 @@ const rows = [
   [360, 2, 'Total', long],
   [240, 1, heading('h2', 'Orders'), 'Payment received for order', button('+')]
 ];
-for (const os of ['android', 'ios'])
-  for (const [width, scale, ...children] of rows) {
-    const components = [],
-      add = child => {
-        const id = `c${components.length}`,
-          { button: label, children: inner, ...text } = typeof child === 'string' ? { text: child } : child;
-        components.push({ id });
-        const parts = (label ? [label] : (inner ?? [])).map(add);
-        Object.assign(
-          components[Number(id.slice(1))],
-          label ? { component: 'Button', child: parts[0], action: { event: { name: 'go' } } } : inner ? { component: 'Column', children: parts } : { component: 'Text', ...text }
-        );
-        return id;
-      },
-      font =
-        ({ fontSize, fontWeight = 'normal' }) =>
-        text =>
-          (Array.from(text).reduce((sum, letter) => sum + letters[fontWeight][letter.charCodeAt(0) - 32], 0) * fontSize * scale) / 1000,
-      padding = 12;
-    components.push({ id: 'root', component: 'Row', children: children.map(add) });
-    const tree = elements(components, { variantStyles: { Button: { default: { paddingHorizontal: padding } } } }),
-      texts = components.filter(({ component }) => component === 'Text').map(({ id, text }) => ({ id, text, width: font(styleOf(component(tree, id))) })),
-      places = layOut(tree, { width, os, font }),
-      wide = layOut(tree, { width: 100000, os, font }),
-      fits = components.at(-1).children.reduce((sum, id) => sum + wide[id][2], 0) <= width;
-    for (const { id, text, width: measure } of texts) {
-      const least = Math.max(...text.split(' ').map(measure));
-      assert.ok(places[id][2] >= least - 0.01, `${os}, ${width} px, font x${scale}: a word of "${text}" is broken, because it has ${places[id][2]} px and needs ${least}`);
-      if (fits) assert.ok(places[id][2] >= measure(text) - 0.01, `${os}, ${width} px, font x${scale}: "${text}" wraps although everything fits`);
-    }
-    for (const id in places) assert.ok(places[id][0] + places[id][2] <= width + 0.01, `${os}, ${width} px, font x${scale}: ${id} is outside the row`);
+for (const [width, scale, ...children] of rows) {
+  const components = [],
+    add = child => {
+      const id = `c${components.length}`,
+        { button: label, children: inner, ...text } = typeof child === 'string' ? { text: child } : child;
+      components.push({ id });
+      const parts = (label ? [label] : (inner ?? [])).map(add);
+      Object.assign(
+        components[Number(id.slice(1))],
+        label ? { component: 'Button', child: parts[0], action: { event: { name: 'go' } } } : inner ? { component: 'Column', children: parts } : { component: 'Text', ...text }
+      );
+      return id;
+    },
+    font =
+      ({ fontSize, fontWeight = 'normal' }) =>
+      text =>
+        (Array.from(text).reduce((sum, letter) => sum + letters[fontWeight][letter.charCodeAt(0) - 32], 0) * fontSize * scale) / 1000,
+    padding = 12;
+  components.push({ id: 'root', component: 'Row', children: children.map(add) });
+  const tree = elements(components, { variantStyles: { Button: { default: { paddingHorizontal: padding } } } }),
+    texts = components.filter(({ component }) => component === 'Text').map(({ id, text }) => ({ id, text, width: font(styleOf(component(tree, id))) })),
+    places = layOut(tree, { width, font }),
+    wide = layOut(tree, { width: 100000, font }),
+    fits = components.at(-1).children.reduce((sum, id) => sum + wide[id][2], 0) <= width;
+  for (const { id, text, width: measure } of texts) {
+    const least = Math.max(...text.split(' ').map(measure));
+    assert.ok(places[id][2] >= least - 0.01, `${width} px, font x${scale}: a word of "${text}" is broken, because it has ${places[id][2]} px and needs ${least}`);
+    if (fits) assert.ok(places[id][2] >= measure(text) - 0.01, `${width} px, font x${scale}: "${text}" wraps although everything fits`);
   }
+  for (const id in places) assert.ok(places[id][0] + places[id][2] <= width + 0.01, `${width} px, font x${scale}: ${id} is outside the row`);
+}
 console.log(`${rows.length} rows of a form or list: no word is broken, and nothing is outside`);

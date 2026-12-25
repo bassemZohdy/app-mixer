@@ -185,7 +185,8 @@ final class MixerDeviceUITests: XCTestCase {
     code.tap()
     code.typeText(typed)
     XCTAssertEqual(code.value as? String, typed)
-    XCTAssertEqual(places(app, landscape: false), portrait, "Typing should not move the layout")
+    let typedPlaces = places(app, landscape: false)
+    XCTAssertTrue(same(typedPlaces, portrait), "Typing should not move the layout: \(typedPlaces) instead of \(portrait)")
     app.buttons["Send"].tap()
     let checkState = { (moment: String) in
       XCTAssertTrue(app.staticTexts["Sent \(typed)"].waitForExistence(timeout: 10), "The result of the action is missing \(moment)")
@@ -196,7 +197,8 @@ final class MixerDeviceUITests: XCTestCase {
     checkForm(places(app, landscape: true))
     checkState("after turning the device")
     XCUIDevice.shared.orientation = .portrait
-    XCTAssertEqual(places(app, landscape: false), portrait, "Turning the device back should restore the layout")
+    let turnedPlaces = places(app, landscape: false)
+    XCTAssertTrue(same(turnedPlaces, portrait), "Turning the device back should restore the layout: \(turnedPlaces) instead of \(portrait)")
     report("Form in both orientations passed")
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 20) || app.state == .runningBackgroundSuspended, "The app should be in the background")
@@ -234,12 +236,21 @@ final class MixerDeviceUITests: XCTestCase {
     var last: [String: CGRect] = [:]
     for _ in 0..<40 {
       let frames = Dictionary(uniqueKeysWithValues: names.map { ($0, app.descendants(matching: .any).matching(identifier: $0).firstMatch.frame) })
-      if frames == last && (frames["form-host"]!.width > 500) == landscape { return frames }
+      if same(frames, last) && (frames["form-host"]!.width > 500) == landscape { return frames }
       last = frames
       Thread.sleep(forTimeInterval: 0.5)
     }
     XCTFail("The form did not settle in \(landscape ? "landscape" : "portrait"): \(last)")
     return last
+  }
+
+  /// Whether the components are in the same places. The last digits of a frame vary from one reading to the next.
+  private func same(_ frames: [String: CGRect], _ others: [String: CGRect]) -> Bool {
+    frames.count == others.count && frames.allSatisfy { name, frame in
+      guard let other = others[name] else { return false }
+      let distances = [frame.minX - other.minX, frame.minY - other.minY, frame.width - other.width, frame.height - other.height]
+      return distances.allSatisfy { abs($0) < 0.1 }
+    }
   }
 
   private func checkForm(_ places: [String: CGRect]) {

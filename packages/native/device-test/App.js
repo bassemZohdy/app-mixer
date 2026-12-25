@@ -355,7 +355,7 @@ export default function App() {
     );
   return (
     <SafeAreaView style={{ paddingTop: Platform.OS === 'android' ? 32 : 0 }}>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' }}>
         <Pressable accessibilityRole="button" style={{ padding: 8 }} onPress={update}>
           <Text>Update data</Text>
         </Pressable>
