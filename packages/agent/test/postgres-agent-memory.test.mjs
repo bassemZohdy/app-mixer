@@ -339,11 +339,13 @@ test('pgvector memory search uses an index and enforces scope, model, expiry and
       embedding = {
         modelId: 'model-v1',
         dimensions: 2,
-        embed: async text => {
+        embed: async (text, use) => {
           embeds++;
+          uses.push(use);
           return text.includes('banana') ? [0, 1] : [1, 0];
         }
       },
+      uses = [],
       semantic = new AgentSemanticMemory(store, embedding),
       other = new AgentSemanticMemory(store, { ...embedding, modelId: 'model-v2' }),
       opts = { expectedRevision: null, expiresAt: 500, provenance };
@@ -352,7 +354,10 @@ test('pgvector memory search uses an index and enforces scope, model, expiry and
     await semantic.put(writer, scope, 'private', 'apple secret', opts);
     await other.put(writer, scope, 'model-other', 'apple other', opts);
     await semantic.put(writer, { ...scope, agentId: 'other' }, 'other-scope', 'apple other scope', opts);
+    const settings = await pool.query("SELECT reloptions FROM pg_class WHERE relname LIKE 'app_mixer_memory_vec_%' AND relnamespace=$1::regnamespace", [schema]);
+    assert.deepEqual(settings.rows, [{ reloptions: ['ef_construction=200'] }], 'FIX-066 the search finds too little with the default of pgvector');
     const hits = await semantic.searchIndexed(actor, scope, 'apple');
+    assert.deepEqual(uses, [...new Array(5).fill('document'), 'query']);
     assert.deepEqual(
       hits.map(x => x.id),
       ['apple', 'banana']

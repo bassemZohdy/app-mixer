@@ -242,9 +242,10 @@ export class PostgresAgentMemory {
             .slice(0, 20),
         expression = vectorExpression(dimensions, scope),
         filter = scope ? ' AND ' + scopedPredicate(scope) : '';
+      // With pgvector's default of 64 the search misses a large part of the exact results of some embedding models (docs/agent-memory.md).
       await this.options.query(
-        `CREATE INDEX IF NOT EXISTS ${index} ON app_mixer_agent_memories USING hnsw (${expression} public.vector_cosine_ops) WHERE memory_kind='semantic' AND NOT deleted AND 
-          value::jsonb->>'format'='semantic-v1' AND value::jsonb->>'modelId'=${sqlLiteral(modelId)}${filter}`,
+        `CREATE INDEX IF NOT EXISTS ${index} ON app_mixer_agent_memories USING hnsw (${expression} public.vector_cosine_ops) WITH (ef_construction=200)
+          WHERE memory_kind='semantic' AND NOT deleted AND value::jsonb->>'format'='semantic-v1' AND value::jsonb->>'modelId'=${sqlLiteral(modelId)}${filter}`,
         []
       );
     }
