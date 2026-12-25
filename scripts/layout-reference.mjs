@@ -121,7 +121,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     writeFileSync(referenceFile, text);
     writeFileSync(
       dartFile,
-      `// Generated copy of fixtures/dimensions.json for device tests, which cannot read host files.\n// Written by scripts/layout-reference.mjs --write; renderer_test.dart fails if the two differ.\nconst dimensionsFixtureJson = r'''${text.trimEnd()}''';\n`
+      [
+        '// Generated copy of fixtures/dimensions.json for device tests, which cannot read host files.',
+        '// Written by scripts/layout-reference.mjs --write; renderer_test.dart fails if the two differ.',
+        `const dimensionsFixtureJson = r'''${text.trimEnd()}''';\n`
+      ].join('\n')
     );
   } else process.exitCode = differences.length ? 1 : 0;
 }

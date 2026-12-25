@@ -17,13 +17,18 @@ test('the provider stops at the output cap and the reported usage stays within t
   const model = createOpenAILimitedToolModel(config, [], { promptOverheadTokens: 0 });
   // The prompt bound is deliberately far above the real prompt (117 against about 50 tokens here), so the limits leave room.
   for (const limit of [200, 300]) {
-    const { message, usedTokens } = await model.invokeLimited([new HumanMessage(prompt)], { maxTotalTokens: limit, callId: 'call' });
-    const usage = message.usage_metadata;
-    assert.equal(usedTokens, usage.total_tokens);
-    assert.equal(usage.input_tokens + usage.output_tokens, usage.total_tokens);
-    assert.ok(usedTokens <= limit, `the provider used ${usedTokens} tokens against a limit of ${limit}`);
-    assert.equal(message.response_metadata.finish_reason, 'length', 'the long story was cut at the cap');
-    t.diagnostic(`limit ${limit}: provider used ${usedTokens} (${usage.input_tokens} in, ${usage.output_tokens} out)`);
+    const ends = [];
+    // A small model sometimes ends its story before the cap, which says nothing about the cap. Then it has to write another one.
+    while (ends.at(-1) !== 'length' && ends.length < 6) {
+      const { message, usedTokens } = await model.invokeLimited([new HumanMessage(prompt)], { maxTotalTokens: limit, callId: 'call' });
+      const usage = message.usage_metadata;
+      assert.equal(usedTokens, usage.total_tokens);
+      assert.equal(usage.input_tokens + usage.output_tokens, usage.total_tokens);
+      assert.ok(usedTokens <= limit, `the provider used ${usedTokens} tokens against a limit of ${limit}`);
+      ends.push(message.response_metadata.finish_reason);
+      t.diagnostic(`limit ${limit}: provider used ${usedTokens} (${usage.input_tokens} in, ${usage.output_tokens} out), ended by ${ends.at(-1)}`);
+    }
+    assert.equal(ends.at(-1), 'length', `one of the stories was cut at the cap: ${ends}`);
   }
 });
 
