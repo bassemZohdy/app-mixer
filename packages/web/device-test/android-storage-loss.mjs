@@ -12,6 +12,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { startStorageLossServer } from '../test/support/storage-loss-fixture.mjs';
 import { adb, diagnostics, prepareBrowser } from './android-device.mjs';
+import { selectBackupTransport, showHome, stopPlayServices, waitUntilStarted } from './android-system.mjs';
 import { runEvictionScenario, runRestoreScenario, visit } from './storage-loss-scenario.mjs';
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms)),
@@ -72,14 +73,47 @@ async function restore(fixture) {
   const host = 'dev.appmixer.storagehost',
     apk = process.env.ANDROID_HOST_APK;
   if (!apk) throw Error('Set ANDROID_HOST_APK to the app that hosts/android/build.sh has built');
+  await waitUntilStarted(adb);
+  await stopPlayServices(adb);
+  // The home screen uses Play services too, so Android may have ended it with them.
+  await showHome(adb);
   await adb('uninstall', host).catch(() => {});
   await adb('install', apk);
   console.log('WebView', ((await adb('shell', 'dumpsys', 'webviewupdate')).match(/Current WebView package.*/) ?? ['unknown'])[0]);
   // Android's own transport for tests keeps the backups on the device. These are the commands with which its documentation tests a backup.
   await adb('shell', 'bmgr', 'enable', 'true');
-  assert.match(await adb('shell', 'bmgr', 'transport', 'com.android.localtransport/.LocalTransport'), /Selected transport/);
+  await selectBackupTransport(adb, 'com.android.localtransport/.LocalTransport');
   await adb('shell', "settings put secure backup_local_transport_parameters 'is_encrypted=true'");
   const running = async () => (await adb('shell', `pidof ${host} || true`)).trim();
+  /** Why Android says that the app has ended the last time. */
+  const ended = async () =>
+    (await adb('shell', 'dumpsys', 'activity', 'exit-info', host))
+      .split(/ApplicationExitInfo #1:/)[0]
+      .replace(/\s+/g, ' ')
+      .slice(0, 700);
+  /** What is on the screen, how important the app is to Android, and what the system has said about both. */
+  const foreground = async () => {
+    const look = (command, pattern, last = 40) =>
+      adb('shell', command).then(
+        text =>
+          `--- ${command}\n${text
+            .split('\n')
+            .filter(line => pattern.test(line))
+            .slice(-last)
+            .map(line => line.trim().slice(0, 300))
+            .join('\n')}`,
+        error => `--- ${command}: ${error.message}`
+      );
+    return (
+      await Promise.all([
+        look('dumpsys window', /mCurrentFocus|mFocusedApp|mAwake|isKeyguardShowing/),
+        look('dumpsys activity activities', /ResumedActivity|mLastPausedActivity|\* Hist|state=|mSleeping/),
+        look(`dumpsys activity processes ${host}`, /\*APP\*|oom|curAdj|setAdj|ProcState|cached=|adjType/i),
+        look('ps -A -o PID,STAT,ETIME,NAME', /launcher|systemui|storagehost/),
+        look('logcat -d -b events,system,crash -t 20000', /\bam_(anr|crash|kill|proc_died|proc_start)|wm_|ANR in|Displayed|timed? ?out|has died|Killing|FATAL/i, 120)
+      ])
+    ).join('\n');
+  };
   /** The cookies that the WebView has written to the disk. */
   const stored = async () => {
     const folder = await mkdtemp(join(tmpdir(), 'storage-loss-'));
@@ -102,13 +136,15 @@ async function restore(fixture) {
     open: url => adb('shell', `am start -S -n ${host}/.Host -d '${url}'`),
     // The app goes to the background and ends there. Android does not back up an app that was stopped by force.
     close: async () => {
-      const before = `${(await running()) ? 'open' : 'no longer running'}, cookies on the disk: ${await stored()}`;
+      const open = await running(),
+        before = `${open ? 'open' : 'no longer running'}, cookies on the disk: ${await stored()}`;
+      if (!open) console.log('the app has ended by itself:', await ended());
       await adb('shell', 'input', 'keyevent', 'KEYCODE_HOME');
       for (const deadline = Date.now() + 60000; ;) {
         await pause(1000);
         await adb('shell', 'am', 'kill', host);
         if (!(await running())) break;
-        if (Date.now() > deadline) throw Error('The app does not end in the background');
+        if (Date.now() > deadline) throw Error(`The app does not end in the background\n${await foreground()}`);
       }
       console.log(`the app was ${before}; after it went to the background: ${await stored()}`);
     },

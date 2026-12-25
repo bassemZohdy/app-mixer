@@ -52,6 +52,27 @@ def tap(node):
     adb('shell', 'input', 'tap', str((x1+x2)//2), str((y1+y2)//2))
 
 
+def close_keyboard():
+    """Closes the keyboard, which can cover what a test taps on. The hierarchy of the app does not show it. Back would leave the app if it were not open."""
+    for _ in range(10):
+        shown = re.search(r'mInputShown=(\w+)', adb('shell', 'dumpsys', 'input_method'))
+        if shown is None:
+            raise AssertionError('Android does not say whether the keyboard is open')
+        if shown.group(1) == 'false':
+            return
+        print('Closing the keyboard')
+        adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+        time.sleep(1)
+    raise AssertionError('The keyboard does not close')
+
+
+# The keyboard of the emulator can ask for the contacts in a dialog that covers the app.
+keyboard = adb('shell', 'settings', 'get', 'secure', 'default_input_method').strip().split('/')[0]
+try:
+    adb('shell', 'pm', 'grant', keyboard, 'android.permission.READ_CONTACTS')
+except subprocess.CalledProcessError as error:
+    print(f'{keyboard} cannot get the contacts: {error.stderr.strip()[:200]}')
+
 adb('install', '-r', 'android/app/build/outputs/apk/release/app-release.apk')
 adb('shell', 'am', 'force-stop', 'com.mixerdevice')
 adb('shell', 'am', 'start', '-n', 'com.mixerdevice/.MainActivity')
@@ -333,14 +354,18 @@ try:
     wait_for(kept, 'state after the app was in the background')
     print('Return from the background passed')
     # A barcode scanner types a whole code at once, and sometimes a second one after it.
+    # Android opens the keyboard again when the app comes back with its field in focus.
+    close_keyboard()
     tap(wait_for(lambda nodes: find(nodes, **{'content-desc': 'Check typing'}), 'button for the typing check'))
     for attempt in range(10):
+        close_keyboard()
         tap(wait_for(lambda nodes: find(nodes, **{'content-desc': 'New form'}), 'button for a new form'))
         tap(wait_for(lambda nodes: find(nodes, **{'class': 'android.widget.EditText', 'content-desc': 'Code', 'text': ''}), 'empty field'))
         for codes in [1, 2]:
             time.sleep(attempt % 5 * 0.2)
             adb('shell', 'input', 'text', typed)
             wait_for(lambda nodes, text=typed * codes: find(nodes, **{'content-desc': 'Code', 'text': text}), f'{codes} codes in round {attempt + 1}', 20)
+        print(f'Round {attempt + 1} of typing at once passed')
     print('10 rounds of typing at once passed')
     adb('shell', 'settings', 'put', 'system', 'font_scale', '2.0')
     open_checks()

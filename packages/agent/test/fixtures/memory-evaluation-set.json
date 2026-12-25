@@ -1,5 +1,5 @@
 {
-  "status": "draft: proposed labels and thresholds, pending owner review",
+  "status": "approved: labels, mix, embedding model and thresholds agreed by the product owner on 2026-12-25",
   "description": "A support-agent memory: preferences, incidents, policies, product facts, customers, how-tos and office notes. Queries cover exact keywords, paraphrases with little word overlap, questions with several relevant entries, and near-miss distractors. Keyword cases also carry a lexicalQuery of exact terms, because lexical search requires every query token to match.",
   "entries": {
     "pref-email-digest": "Dana prefers a weekly email digest instead of daily notifications.",

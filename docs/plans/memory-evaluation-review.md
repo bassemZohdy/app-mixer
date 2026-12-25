@@ -1,24 +1,24 @@
 # Review of the memory evaluation set
 
-For the product owner: four decisions, each with a proposal, so "agreed" is a complete answer.
+On 2026-12-25 the product owner agreed to all four proposals below. The scores under 4 are now required of the embedding model that production uses.
 
-An agent searches its memories before it answers. This set measures whether it finds the right ones: 40 memories of an invented support team, 24 questions, and for each question the memories that a search has to find. While the set is a draft, its scores say nothing about whether a deployment is good enough. How it is measured is described in [Draft evaluation set](../agent-memory.md#draft-evaluation-set).
+An agent searches its memories before it answers. This set measures whether it finds the right ones: 40 memories of an invented support team, 24 questions, and for each question the memories that a search has to find. How it is measured is described in [Evaluation set](../agent-memory.md#evaluation-set).
 
 ## 1. Are the labels right?
 
-**Proposal: yes, all 24.** In [the table](#questions-and-labels), is everything under "Expected" an answer to the question, and is the memory in the last column not one?
+**Agreed: yes, all 24.** In [the table](#questions-and-labels), is everything under "Expected" an answer to the question, and is the memory in the last column not one?
 
 Only one row is open to argument: "Tell me about the Acme Corp account and contract" is so broad that a memory about contracts in general might count too. Four of the six models tried below rank an expected memory first for all 24 questions, which supports the labels but cannot replace your judgement.
 
 ## 2. Is the mix right?
 
-**Proposal: yes, to start with. Add real questions once the agent is in use.** Eight questions share words with their memory, eight say the same in other words, four have two answers, and for four there is a similar memory that is wrong.
+**Agreed: yes, to start with. Add real questions once the agent is in use.** Eight questions share words with their memory, eight say the same in other words, four have two answers, and for four there is a similar memory that is wrong.
 
 Not covered are languages other than English, questions that no memory answers, and real data.
 
 ## 3. Which embedding model will production use?
 
-**Proposal: EmbeddingGemma 2.** It found every expected memory, always ranked one first, and lost nothing with the index. Its licence is Apache 2.0, it handles more than 100 languages and texts longer than any memory ([Google's model card](https://ai.google.dev/gemma/docs/embeddinggemma/model_card_2)), and it is small enough to run on a processor beside the agent, so no memory leaves your systems.
+**Agreed: EmbeddingGemma 2.** It found every expected memory, always ranked one first, and lost nothing with the index. Its licence is Apache 2.0, it handles more than 100 languages and texts longer than any memory ([Google's model card](https://ai.google.dev/gemma/docs/embeddinggemma/model_card_2)), and it is small enough to run on a processor beside the agent, so no memory leaves your systems.
 
 | Model | Licence | File | Texts per second | Recall | MRR | Recall with the index |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -35,13 +35,13 @@ All six find almost everything, so on this set quality alone does not decide. A 
 
 ## 4. Which scores must a deployment reach?
 
-**Proposal: recall and MRR of at least 0.95, with and without the index, and with the index at least 0.97 of what an exact search finds.** At most one question may then miss its memory. The test already checks this for whichever model it is given. Five of the six pass; Qwen3 Embedding passes when the index looks at 200 candidates instead of 100.
+**Agreed: recall and MRR of at least 0.95, with and without the index, and with the index at least 0.97 of what an exact search finds.** At most one question may then miss its memory. The test already checks this for whichever model it is given. Five of the six pass; Qwen3 Embedding passes when the index looks at 200 candidates instead of 100.
 
 There is no proposal for hybrid search. It was worse than semantic search with every model (recall 0.81), because words that a question shares with the wrong memory count as much as the meaning. For questions in whole sentences, use `semantic` or `indexed`.
 
-## What happens then
+## What follows
 
-The set's status changes from draft to approved, and the scores become the gate for the model you chose, every week in `.github/workflows/local-models.yml`. For TASK-033 only production is left: the per-tenant indexes there, measured at their real size.
+The set's status is approved, and `.github/workflows/local-models.yml` fails if EmbeddingGemma 2 misses one of the scores: every week, on `main`, and on pull requests that touch the memory code. Another model must reach them before it replaces this one. For TASK-033 only production is left: the per-tenant indexes there, measured at their real size.
 
 ## Questions and labels
 

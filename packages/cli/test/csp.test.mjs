@@ -11,6 +11,7 @@ import { once } from 'node:events';
 import { ApplicationStore, createDevelopmentPlanes } from '../../core/dist/index.js';
 import { createAgentApprovalServer } from '../../agent/dist/index.js';
 import { createProject } from '../dist/index.js';
+import { closeBrowser, devtools } from '../../shared/test/fixtures/devtools.mjs';
 
 // Independent of the implementation: hash every inline block of the served page.
 const hashes = (html, tag) =>
@@ -148,36 +149,9 @@ const browserBinary =
     'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   ].find(path => existsSync(path));
-async function devtools(url) {
-  const socket = new WebSocket(url);
-  await new Promise((resolve, reject) => {
-    socket.onopen = resolve;
-    socket.onerror = reject;
-  });
-  let next = 0;
-  const pending = new Map();
-  socket.onmessage = event => {
-    const message = JSON.parse(event.data);
-    if (message.id && pending.has(message.id)) {
-      const { resolve, reject } = pending.get(message.id);
-      pending.delete(message.id);
-      if (message.error) reject(Error(message.error.message));
-      else resolve(message.result);
-    }
-  };
-  return {
-    send: (method, params = {}) =>
-      new Promise((resolve, reject) => {
-        const id = ++next;
-        pending.set(id, { resolve, reject });
-        socket.send(JSON.stringify({ id, method, params }));
-      }),
-    close: () => socket.close()
-  };
-}
 test(
   'the review pages run their inline scripts under the policy without violations',
-  { skip: process.env.APP_MIXER_TEST_BROWSER !== '1' ? 'set APP_MIXER_TEST_BROWSER=1 to run in a real browser' : browserBinary ? false : 'no Chrome or Edge found; set CHROME_BIN' },
+  { skip: process.env.APP_MIXER_TEST_BROWSER !== '1' ? 'set APP_MIXER_TEST_BROWSER=1 to run in a real browser' : browserBinary ? false : 'no Chrome or Edge found; set CHROME_BIN', timeout: 120000 },
   async () => {
     const control = createDevelopmentPlanes({
       repository: new ApplicationStore({ id: 'demo', schemaVersion: 1, revision: 0, pages: [] }),
@@ -215,7 +189,6 @@ test(
       await client.send('Runtime.enable');
       await client.send('Log.enable');
       const problems = [];
-      client.on?.('Log.entryAdded', () => {});
       for (const [url, button, output] of pages) {
         await client.send('Page.navigate', { url });
         await new Promise(resolve => setTimeout(resolve, 1500));
@@ -228,14 +201,7 @@ test(
         assert.ok(result.value && result.value.length > 0, url + ' ran its script and reported a status: ' + JSON.stringify(result.value));
       }
     } finally {
-      const exited = browser.exitCode !== null || browser.signalCode !== null ? Promise.resolve() : once(browser, 'exit');
-      await client?.send('Browser.close').catch(() => {});
-      client?.close();
-      await Promise.race([exited, new Promise(resolve => setTimeout(resolve, 5000))]);
-      if (browser.exitCode === null && browser.signalCode === null) {
-        browser.kill();
-        await exited;
-      }
+      await closeBrowser(browser, client);
       control.close();
       approval.close();
       try {
