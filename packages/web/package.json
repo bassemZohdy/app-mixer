@@ -37,6 +37,10 @@
       "types": "./dist/offline.d.ts",
       "import": "./dist/offline.js"
     },
+    "./offline-floor": {
+      "types": "./dist/offline-floor.d.ts",
+      "import": "./dist/offline-floor.js"
+    },
     "./offline-publications": {
       "types": "./dist/offline-publications.d.ts",
       "import": "./dist/offline-publications.js"

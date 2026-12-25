@@ -703,6 +703,26 @@ test('open queues reject restored snapshots before reading, dispatch transitions
   }
 });
 
+test('FIX-071 every device needs a rollback floor of its own: with a shared one the queue of a second device looks rolled back', async () => {
+  const secret = await key(),
+    floors = new Map(),
+    phone = new IDBFactory(),
+    tablet = new IDBFactory();
+  const open = (device, floor = device) =>
+    EncryptedBrowserQueue.open({
+      ...options(device, secret),
+      rollbackAnchor: { read: async () => floors.get(floor) ?? 0, advance: async counter => floors.set(floor, Math.max(counter, floors.get(floor) ?? 0)) }
+    });
+  const first = await open(phone);
+  await first.enqueue('save', 'on the phone', { value: 1 });
+  await assert.rejects(open(tablet, phone), /Offline queue rollback detected/);
+  const second = await open(tablet);
+  await second.enqueue('save', 'on the tablet', { value: 2 });
+  assert.deepEqual([(await first.list()).length, (await second.list()).length], [1, 1]);
+  first.close();
+  second.close();
+});
+
 test('queue anchor callbacks are snapshotted and outage checks fail closed', async () => {
   const factory = new IDBFactory(),
     secret = await key(),

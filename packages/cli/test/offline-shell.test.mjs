@@ -75,6 +75,21 @@ test('offline shell worker caches only its fixed static allowlist', async () => 
   }
 });
 
+test('FEAT-056 the offline shell holds every module that its modules import', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'app-mixer-shell-'));
+  try {
+    const target = await createProject('demo-app', dir),
+      shell = (await readFile(join(target, 'offline-shell-sw.js'), 'utf8')).match(/(?<=')\/[\w-]+\.m?js(?=')/g);
+    assert.ok(shell.length > 14);
+    for (const file of shell) {
+      const source = await readFile(join(target, file), 'utf8');
+      for (const [, name] of source.matchAll(/(?:from|import\()\s*'\.(\/[^']+)'/g)) assert.ok(shell.includes(name), `${file} imports ${name}`);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('offline shell enablement is explicit and disable leaves other workers and caches alone', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'app-mixer-shell-')),
     saved = Object.fromEntries(['navigator', 'caches', 'isSecureContext', 'location'].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
