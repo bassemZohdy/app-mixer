@@ -10,6 +10,7 @@ import { createServer } from 'node:http';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { closeBrowser, devtools } from '../../shared/test/fixtures/devtools.mjs';
 
 const browserBinary =
   process.env.CHROME_BIN ||
@@ -35,34 +36,6 @@ try{
 await fetch('/result',{method:'POST',body:JSON.stringify(result)});
 </script>`;
 
-/** Minimal DevTools protocol client over the browser's page WebSocket. */
-async function devtools(url) {
-  const socket = new WebSocket(url);
-  await new Promise((resolve, reject) => {
-    socket.onopen = resolve;
-    socket.onerror = reject;
-  });
-  let next = 0;
-  const pending = new Map();
-  socket.onmessage = event => {
-    const message = JSON.parse(event.data);
-    if (message.id && pending.has(message.id)) {
-      const { resolve, reject } = pending.get(message.id);
-      pending.delete(message.id);
-      if (message.error) reject(Error(message.error.message));
-      else resolve(message.result);
-    }
-  };
-  return {
-    send: (method, params = {}) =>
-      new Promise((resolve, reject) => {
-        const id = ++next;
-        pending.set(id, { resolve, reject });
-        socket.send(JSON.stringify({ id, method, params }));
-      }),
-    close: () => socket.close()
-  };
-}
 const property = (node, name) => node.properties?.find(item => item.name === name)?.value?.value;
 
 test(
@@ -144,14 +117,7 @@ test(
       t.diagnostic(summary.join(', '));
     } finally {
       // Close through DevTools so the browser stops writing to its profile before it is removed.
-      const exited = browser.exitCode !== null || browser.signalCode !== null ? Promise.resolve() : once(browser, 'exit');
-      await client?.send('Browser.close').catch(() => {});
-      client?.close();
-      await Promise.race([exited, new Promise(resolve => setTimeout(resolve, 5000))]);
-      if (browser.exitCode === null && browser.signalCode === null) {
-        browser.kill();
-        await exited;
-      }
+      await closeBrowser(browser, client);
       await new Promise(resolve => server.close(resolve));
       try {
         rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
