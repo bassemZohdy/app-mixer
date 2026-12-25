@@ -25,7 +25,7 @@
 - [ ] **TASK-028** · P2 · mid · Close the schema migration, rollback and promotion evidence gaps (legacy P2-05)
   - Done when: every Still-to-prove box of P2-05 in docs/acceptance-checklists.md is checked with attached evidence; `node --test packages/cli/test/process-files.test.mjs`
   - Links: Ref: docs/plans/evidence-lane.md#task-028 · Lane: evidence
-  - State: next: the two production boxes
+  - State: next: production authorization of promotion
 
 - [ ] **TASK-029** · P2 · mid · Close the persistent-agent entity and manifest evidence gaps (legacy P2-06)
   - Done when: every Still-to-prove box of P2-06 in docs/acceptance-checklists.md is checked with attached evidence; `node --test packages/cli/test/process-files.test.mjs`

@@ -21,7 +21,8 @@ Detail moved out of `TODO.md` so each task stays within the 4-line schema. Each 
 ## TASK-028
 
 - In repo: done: TASK-045 (ADR 0012 refuses a general definition-migration registry and records how a version 3 ships) and TASK-046 (`PostgresPromotionSigningAudit` with an operator credential, an append-only service role and a key holder refused; both P2-05 boxes are checked)
-- Blocked on: production; an online migration on a production-sized dataset with writers active, and production authorization of promotion
+- Checked with evidence: a larger, online migration with writers active (`migrateOnline`, 200,000 records with four processes writing, 2026-12-25)
+- Blocked on: production; production authorization of promotion
 
 ## TASK-029
 
@@ -52,7 +53,8 @@ Detail moved out of `TODO.md` so each task stays within the 4-line schema. Each 
 
 ## TASK-034
 
-- Blocked on: the target environment; deployment-grade availability (automatic failover) of the revocation and audit stores, the target's certificate issuer and trust distribution, and the production identity provider checked against docs/jwt-capability-auth.md#identity-provider-requirements
+- Done outside production: automatic failover of the revocation and audit stores, with detection time (`postgres-failover.yml`, 2026-12-25)
+- Blocked on: the target environment; the same failover on its database, the target's certificate issuer and trust distribution, and the production identity provider checked against docs/jwt-capability-auth.md#identity-provider-requirements
 
 ## TASK-035
 
@@ -68,7 +70,7 @@ Detail moved out of `TODO.md` so each task stays within the 4-line schema. Each 
 
 - Checked with evidence: broader admission enforcement (1 of 5 boxes)
 - In repo: done: TASK-047 (see TASK-036); the Data Plane keeps its release-floor and revocation-epoch anchors on a PersistentVolumeClaim in the signed-jwt-tls-revocation-fresh-anchor-example overlay, enforced by the admission policy
-- Blocked on: the target cluster; identity and certificate operations, automatic failover of the revocation and release-floor stores, and the validation run (the OpenShift Local attempt stopped at 11 GB of node memory)
+- Blocked on: the target cluster; identity and certificate operations, a failover of the revocation and release-floor stores there (done outside production, see TASK-034), and the validation run (the OpenShift Local attempt stopped at 11 GB of node memory)
 
 ## TASK-038
 
@@ -86,5 +88,5 @@ Detail moved out of `TODO.md` so each task stays within the 4-line schema. Each 
 ## TASK-041
 
 - Checked with evidence: real provider contracts under crash (staged-s3-provider.test.mjs and action-s3-provider-crash.test.mjs against SeaweedFS, ported from the hardening branch on 2026-11-26; 1 of 3 boxes); weekly: PostgreSQL 14 to 17 with pgvector, Linux arm64
-- Done outside production: a node cut off from the database, or from the whole network, in kind (`node-failure.sh`, 2026-12-24)
+- Done outside production: a node cut off from the database, or from the whole network, in kind (`node-failure.sh`, 2026-12-24); runs across a database cluster that fails over by itself (`postgres-failover.yml`, 2026-12-25)
 - Blocked on: production; managed stores, a node taken down in production, and an arm64 node pool
