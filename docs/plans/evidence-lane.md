@@ -2,11 +2,6 @@
 
 Detail moved out of `TODO.md` so each task stays within the 4-line schema. Each section holds what a task's old `In repo:`, `Checked with evidence:` and `Blocked on:` lines said. The boxes themselves live in `docs/acceptance-checklists.md`.
 
-## TASK-024
-
-- In repo: done: every catalog component is in the shared fixtures (TASK-042) and web, React Native, Flutter and Angular all replay the six of them (TASK-049, TASK-050; the component-by-adapter table is in docs/a2ui-renderer.md#cross-adapter-fixture-parity)
-- Blocked on: Android and iOS devices for React Native tests beyond the nested-binding, rejection and bound-field-action cases; devices for Flutter layout, typography and accessibility parity against the web reference
-
 ## TASK-025
 
 - Checked with evidence: the full SDK integration with a third-party package built outside the repository (third-party-extension.test.mjs, ported from the hardening branch on 2026-11-26; 1 of 2 boxes)

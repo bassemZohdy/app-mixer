@@ -7,11 +7,6 @@
 
 ## 🌳 Task Tree
 
-- [ ] **TASK-024** · P2 · mid · Close the adapter and parity evidence gaps (legacy P2-01)
-  - Done when: every Still-to-prove box of P2-01 in docs/acceptance-checklists.md is checked with attached evidence; `node --test packages/cli/test/process-files.test.mjs`
-  - Links: Ref: docs/plans/evidence-lane.md#task-024 · Lane: evidence
-  - State: next: the two device boxes wait for the devices
-
 - [ ] **TASK-025** · P2 · mid · Close the extension SDK and compatibility manifest evidence gaps (legacy P2-02)
   - Done when: every Still-to-prove box of P2-02 in docs/acceptance-checklists.md is checked with attached evidence; `node --test packages/cli/test/process-files.test.mjs`
   - Links: Ref: docs/plans/evidence-lane.md#task-025 · Lane: evidence
