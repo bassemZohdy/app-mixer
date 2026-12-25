@@ -430,6 +430,8 @@ export type {
   DataRollbackEvent,
   DataMigrationEvidence,
   DataMigrationAuditEvent,
+  OnlineDataMigration,
+  OnlineMigrationResult,
   MigrationPreview
 } from './data-provider.js';
 

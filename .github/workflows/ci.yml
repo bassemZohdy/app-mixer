@@ -157,6 +157,9 @@ jobs:
         env:
           APP_MIXER_TEST_S3: docker
         run: node --test packages/core/test/staged-s3-provider.test.mjs packages/agent/test/action-s3-provider-crash.test.mjs
+      - name: Online migration of 200,000 records while four processes write
+        if: matrix.node == '22'
+        run: node --no-warnings scripts/bench-online-migration.mjs 200000 4 5 5
       - name: Browser smoke test
         run: |
           node .github/scripts/browser-smoke.mjs
