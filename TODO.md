@@ -20,7 +20,7 @@
 - [ ] **TASK-027** · P2 · mid · Close the offline-first queue evidence gaps (legacy P2-04)
   - Done when: every Still-to-prove box of P2-04 in docs/acceptance-checklists.md is checked with attached evidence; `node --test packages/cli/test/process-files.test.mjs`
   - Links: Ref: docs/plans/evidence-lane.md#task-027 · Lane: evidence
-  - State: next: the device and identity boxes wait for the devices and the production identity
+  - State: next: the owner decides whether the emulator and simulator runs of 2026-12-25 count as device logs for the first two boxes; the third waits for the production identity
 
 - [ ] **TASK-028** · P2 · mid · Close the schema migration, rollback and promotion evidence gaps (legacy P2-05)
   - Done when: every Still-to-prove box of P2-05 in docs/acceptance-checklists.md is checked with attached evidence; `node --test packages/cli/test/process-files.test.mjs`
