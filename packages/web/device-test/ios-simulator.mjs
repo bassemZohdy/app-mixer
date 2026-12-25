@@ -6,8 +6,11 @@ import { promisify } from 'node:util';
 export const run = promisify(execFile);
 const simctl = async (...args) => (await run('xcrun', ['simctl', ...args], { timeout: 300000, maxBuffer: 16 * 1024 * 1024 })).stdout;
 
-/** Picks and boots a simulator, and returns how to use it. */
-export async function bootSimulator() {
+/**
+ * Picks and boots a simulator, and returns how to use it. After some boots a simulator opens no page until it is booted again. When it was asked for a page at
+ * once after that, most restarts did not help either (43 of 58), and with a pause of `settleMs` all did (5 of 5). The pause does not prevent the first case.
+ */
+export async function bootSimulator({ settleMs = 60000 } = {}) {
   const devices = JSON.parse(await simctl('list', 'devices', 'available', '-j')).devices,
     candidates = Object.entries(devices)
       .filter(([runtime]) => /iOS/.test(runtime))
@@ -25,6 +28,7 @@ export async function bootSimulator() {
     });
     await command('bootstatus', '-b');
     console.log(`simulator booted in ${Math.round((Date.now() - started) / 1000)} s`);
+    await new Promise(resolve => setTimeout(resolve, settleMs));
   };
   const shutdown = () => command('shutdown').catch(() => {});
   await boot();

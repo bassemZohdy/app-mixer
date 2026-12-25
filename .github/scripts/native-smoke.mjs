@@ -78,4 +78,15 @@ try{
  await React.act(()=>extensionReceive({version:'v0.9.1',updateComponents:{surfaceId:'ext',components:[{id:'root',component:'chart',label:42}]}}));
  assert.equal(extensionErrors.length,1);assert.match(document.getElementById('app').textContent,/Extension chart/);
  await React.act(()=>root3.unmount());
+ // On iOS a field gets a value only when something other than typing has changed its text (packages/native/test/field.test.mjs). Here with React's own hooks.
+ const fields=[],given=()=>fields.map(({value,defaultValue})=>value===undefined?`given ${defaultValue}`:`value ${value}`).filter((text,at,all)=>text!==all[at-1]);
+ const IosComponent=createReactNativeA2UIComponent(React,{View,Text,TextInput:props=>{fields.push(props);return null;},Pressable,Platform:{OS:'ios'}});
+ const root4=createRoot(document.getElementById('app'));let iosReceive;const iosErrors=[];
+ await React.act(()=>root4.render(React.createElement(React.StrictMode,null,React.createElement(IosComponent,{subscribe:callback=>{iosReceive=callback;},onError:error=>iosErrors.push(error)}))));
+ await React.act(()=>{iosReceive({version:'v0.9.1',createSurface:{surfaceId:'ios',catalogId:APP_MIXER_CATALOG}});iosReceive({version:'v0.9.1',updateDataModel:{surfaceId:'ios',value:{code:'A'}}});iosReceive({version:'v0.9.1',updateComponents:{surfaceId:'ios',components:[{id:'root',component:'Column',children:['code','echo']},{id:'code',component:'TextField',label:'Code',value:{path:'/code'}},{id:'echo',component:'Text',text:{path:'/code'}}]}});});
+ for(const typed of ['A1','A12','A123'])await React.act(()=>fields.at(-1).onChangeText(typed));
+ assert.match(document.getElementById('app').textContent,/A123/);assert.deepEqual(given(),['given A']);
+ await React.act(()=>new Promise(resolve=>setTimeout(resolve,1100)));assert.deepEqual(given(),['given A','given A123']);
+ await React.act(()=>iosReceive({version:'v0.9.1',updateDataModel:{surfaceId:'ios',path:'/code',value:'B'}}));assert.deepEqual(given(),['given A','given A123','value B','given B']);
+ assert.deepEqual(iosErrors,[]);await React.act(()=>root4.unmount());
 }finally{dom.window.close();}

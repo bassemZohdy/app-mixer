@@ -53,4 +53,15 @@ jobs:
           xcrun simctl boot "$simulator"
           xcrun simctl bootstatus "$simulator" -b
           cd "$RUNNER_TEMP/MixerDevice/ios"
-          xcodebuild test -workspace MixerDevice.xcworkspace -scheme MixerDeviceUITests -configuration Release -destination "platform=iOS Simulator,id=$simulator" CODE_SIGNING_ALLOWED=NO
+          run_xcodebuild() {
+            xcodebuild "$1" -workspace MixerDevice.xcworkspace -scheme MixerDeviceUITests -configuration Release \
+              -destination "platform=iOS Simulator,id=$simulator" -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+              CODE_SIGNING_ALLOWED=NO ARCHS="$(uname -m)"
+          }
+          # A release build is for both processors unless told otherwise; the simulator runs only the one of this machine.
+          run_xcodebuild build-for-testing
+          # The first start of the app after a long build can take more than a minute, so it happens before the tests.
+          xcrun simctl install "$simulator" "$RUNNER_TEMP/DerivedData/Build/Products/Release-iphonesimulator/MixerDevice.app"
+          xcrun simctl launch "$simulator" org.reactjs.native.example.MixerDevice
+          sleep 20
+          run_xcodebuild test-without-building

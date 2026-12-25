@@ -14,12 +14,18 @@ public final class Host extends Activity {
         WebView view = new WebView(this);
         view.getSettings().setJavaScriptEnabled(true);
         view.getSettings().setDomStorageEnabled(true);
-        view.setWebViewClient(new WebViewClient());
+        view.setWebViewClient(new WebViewClient() {
+            /** The page has its cookie from the server now. The WebView alone would write it to the disk half a minute later, and the app may end before. */
+            @Override
+            public void onPageFinished(WebView finished, String url) {
+                CookieManager.getInstance().flush();
+            }
+        });
         setContentView(view);
         view.loadUrl(getIntent().getDataString());
     }
 
-    /** Android may end an app in the background at any time, and a WebView writes cookies to the disk some time after they have changed. */
+    /** Android may end an app in the background at any time, also just after a page has received another cookie. */
     @Override
     protected void onPause() {
         super.onPause();

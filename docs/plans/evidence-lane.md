@@ -2,11 +2,6 @@
 
 Detail moved out of `TODO.md` so each task stays within the 4-line schema. Each section holds what a task's old `In repo:`, `Checked with evidence:` and `Blocked on:` lines said. The boxes themselves live in `docs/acceptance-checklists.md`.
 
-## TASK-024
-
-- In repo: done: every catalog component is in the shared fixtures (TASK-042) and web, React Native, Flutter and Angular all replay the six of them (TASK-049, TASK-050; the component-by-adapter table is in docs/a2ui-renderer.md#cross-adapter-fixture-parity)
-- Blocked on: Android and iOS devices for React Native tests beyond the nested-binding, rejection and bound-field-action cases; devices for Flutter layout, typography and accessibility parity against the web reference
-
 ## TASK-025
 
 - Checked with evidence: the full SDK integration with a third-party package built outside the repository (third-party-extension.test.mjs, ported from the hardening branch on 2026-11-26; 1 of 2 boxes)
@@ -16,7 +11,10 @@ Detail moved out of `TODO.md` so each task stays within the 4-line schema. Each 
 
 - Checked with evidence: the migration of clients older than the IndexedDB version fence (offline-legacy-clients.test.mjs)
 - In repo: done: TASK-044 (the browser-side stores are inventoried in docs/offline-queue.md#rollback-anchor; both web stores bind a partition digest into anchored v2 counters and detect deletion and substitution on the next open, read or write; the P2-04 box is checked) and TASK-051 (the restore test characterizes the four PostgreSQL offline stores: every acknowledgement given after the backup is undone without detection); and TASK-052 (ADR 0013 anchors the executions and recovery stores; request keys and slots stay unanchored on purpose)
-- Blocked on: a device for offline provisioning of a never-online device; iOS and Android devices for storage under eviction and backup/restore; production identity for shared request keys
+- Run on an Android emulator and an iOS simulator (2026-12-25): offline provisioning of a never-online device, eviction by the browser, and backup and restore; the runs are linked in docs/acceptance-checklists.md
+- The owner accepted these runs as device logs for now (2026-12-25)
+- Later: the same scenarios on physical phones, when they are available
+- Blocked on: production identity for shared request keys
 
 ## TASK-028
 
@@ -48,8 +46,8 @@ Detail moved out of `TODO.md` so each task stays within the 4-line schema. Each 
 
 ## TASK-033
 
-- Prepared for the owner: docs/plans/memory-evaluation-review.md, with a proposal for each of the four decisions (labels, mix, embedding model, thresholds) and six embedding models measured on 2026-12-25
-- Blocked on: the owner's decisions on that sheet; production deployment of the chosen per-tenant indexes and measurement at production sizes
+- Decided by the owner on 2026-12-25: the labels, their mix, EmbeddingGemma 2 for production, and the thresholds (docs/plans/memory-evaluation-review.md); `local-models.yml` enforces them
+- Blocked on: production deployment of the chosen per-tenant indexes and measurement at production sizes
 
 ## TASK-034
 

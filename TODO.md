@@ -7,11 +7,6 @@
 
 ## 🌳 Task Tree
 
-- [ ] **TASK-024** · P2 · mid · Close the adapter and parity evidence gaps (legacy P2-01)
-  - Done when: every Still-to-prove box of P2-01 in docs/acceptance-checklists.md is checked with attached evidence; `node --test packages/cli/test/process-files.test.mjs`
-  - Links: Ref: docs/plans/evidence-lane.md#task-024 · Lane: evidence
-  - State: next: the two device boxes wait for the devices
-
 - [ ] **TASK-025** · P2 · mid · Close the extension SDK and compatibility manifest evidence gaps (legacy P2-02)
   - Done when: every Still-to-prove box of P2-02 in docs/acceptance-checklists.md is checked with attached evidence; `node --test packages/cli/test/process-files.test.mjs`
   - Links: Ref: docs/plans/evidence-lane.md#task-025 · Lane: evidence
@@ -20,7 +15,7 @@
 - [ ] **TASK-027** · P2 · mid · Close the offline-first queue evidence gaps (legacy P2-04)
   - Done when: every Still-to-prove box of P2-04 in docs/acceptance-checklists.md is checked with attached evidence; `node --test packages/cli/test/process-files.test.mjs`
   - Links: Ref: docs/plans/evidence-lane.md#task-027 · Lane: evidence
-  - State: next: the device and identity boxes wait for the devices and the production identity
+  - State: next: the last box waits for the production identity; when phones are available, repeat the storage checks on them
 
 - [ ] **TASK-028** · P2 · mid · Close the schema migration, rollback and promotion evidence gaps (legacy P2-05)
   - Done when: every Still-to-prove box of P2-05 in docs/acceptance-checklists.md is checked with attached evidence; `node --test packages/cli/test/process-files.test.mjs`
@@ -50,7 +45,7 @@
 - [ ] **TASK-033** · P2 · mid · Close the configurable memory adapter evidence gaps (legacy P2-10)
   - Done when: every Still-to-prove box of P2-10 in docs/acceptance-checklists.md is checked with attached evidence; `node --test packages/cli/test/process-files.test.mjs`
   - Links: Ref: docs/plans/evidence-lane.md#task-033 · Lane: evidence
-  - State: next: the owner decides on docs/plans/memory-evaluation-review.md
+  - State: next: the per-tenant indexes in production
 
 - [ ] **TASK-034** · P2 · mid · Close the identity, authorization, audit and isolation evidence gaps (legacy P3-01)
   - Done when: every Still-to-prove box of P3-01 in docs/acceptance-checklists.md is checked with attached evidence; `node --test packages/cli/test/process-files.test.mjs`

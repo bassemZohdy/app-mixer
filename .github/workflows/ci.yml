@@ -142,6 +142,7 @@ jobs:
         run: node --test packages/core/test/hydra-identity.test.mjs
       - name: Review pages, generated page and web renderer in a real browser (security policy, axe-core, accessibility and layout parity)
         if: matrix.node == '22'
+        timeout-minutes: 10
         env:
           APP_MIXER_TEST_BROWSER: '1'
         run: >
