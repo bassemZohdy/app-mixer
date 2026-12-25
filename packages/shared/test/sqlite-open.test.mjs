@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { installSchema, openDatabase } from '../dist/index.js';
@@ -87,4 +88,34 @@ test('FIX-062 a step that fails leaves the file as it was and keeps its own erro
     assert.deepEqual(names(db), []);
     installSchema(db, schema(db));
     assert.equal(names(db).includes('items'), true);
+  }));
+
+test('FIX-067 a pass that times out because the database is locked is repeated', () =>
+  withFile((path, open) => {
+    const db = open(path);
+    let calls = 0;
+    installSchema(db, () => {
+      if (++calls === 2) throw Error('database is locked');
+      schema(db)();
+    });
+    assert.equal(calls, 4);
+    assert.ok(names(db).includes('items'));
+  }));
+
+test('FIX-067 the switch to WAL mode is repeated while the file is locked', t =>
+  withFile((path, open) => {
+    const exec = DatabaseSync.prototype.exec;
+    let locked = 3;
+    t.mock.method(DatabaseSync.prototype, 'exec', function (sql) {
+      if (sql === 'PRAGMA journal_mode=WAL' && locked-- > 0) throw Error('database is locked');
+      return exec.call(this, sql);
+    });
+    assert.equal(open(path).prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
+    assert.equal(locked, -1);
+  }));
+
+test('FIX-067 a file that is not a database is refused and closed again', () =>
+  withFile((path, open) => {
+    writeFileSync(path, 'not a database '.repeat(100));
+    assert.throws(() => open(path), /file is not a database/);
   }));
