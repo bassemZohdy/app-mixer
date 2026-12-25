@@ -1,0 +1,43 @@
+name: Webhook deliveries
+# GitLab, Sentry and Svix run in containers and deliver signed webhooks to their adapters: the code that signs, retries and rotates keys is
+# the provider's own.
+on:
+  pull_request:
+    paths:
+      - 'packages/agent/src/webhooks/event-ingress.ts'
+      - 'packages/agent/src/webhooks/gitlab-webhook.ts'
+      - 'packages/agent/src/webhooks/sentry-webhook.ts'
+      - 'packages/agent/src/webhooks/standard-webhook.ts'
+      - 'packages/agent/test/webhook-provider-servers.test.mjs'
+      - 'packages/agent/test/fixtures/webhook-*.mjs'
+      - '.github/workflows/webhook-servers.yml'
+  workflow_dispatch:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '41 5 * * 1'
+permissions:
+  contents: read
+jobs:
+  deliver:
+    name: ${{ matrix.server }}
+    strategy:
+      fail-fast: false
+      matrix:
+        server: [gitlab, sentry, svix]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: The server delivers, repeats and signs with another key
+        env:
+          APP_MIXER_TEST_WEBHOOK_SERVERS: ${{ matrix.server }}
+        run: node --test --test-reporter=spec packages/agent/test/webhook-provider-servers.test.mjs

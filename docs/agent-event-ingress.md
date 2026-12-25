@@ -58,7 +58,7 @@ The secret header is a bearer credential, not a signature over the body and not 
 
 ## Supported providers
 
-On 2026-11-07 the product owner committed to supporting every adapter that exists today: GitHub, Shopify, GitLab, Stripe, Slack, Twilio, Linear, PagerDuty, Sentry, Paddle, Standard Webhooks, Discord and SendGrid (thirteen adapters). A provider outside this list is not supported until the owner adds it here. Signature construction is checked against vendor-published examples where a vendor publishes one (see [Vendor-published signature examples](#vendor-published-signature-examples)). GitHub has delivered events to its adapter (see [Deliveries from real providers](#deliveries-from-real-providers)); the acceptance checklist tracks the others.
+On 2026-11-07 the product owner committed to supporting every adapter that exists today: GitHub, Shopify, GitLab, Stripe, Slack, Twilio, Linear, PagerDuty, Sentry, Paddle, Standard Webhooks, Discord and SendGrid (thirteen adapters). A provider outside this list is not supported until the owner adds it here. Signature construction is checked against vendor-published examples where a vendor publishes one (see [Vendor-published signature examples](#vendor-published-signature-examples)). Four adapters have received deliveries from the provider itself: GitHub from github.com, and GitLab, Sentry and Standard Webhooks from the provider's own server in a container (see [Deliveries from real providers](#deliveries-from-real-providers)). The other nine need an account with the provider; the acceptance checklist tracks them.
 
 ## Twilio incoming messages
 
@@ -79,6 +79,10 @@ GitHub signs the body, not `X-GitHub-Delivery` or `X-GitHub-Event`. The adapter 
 `createGitlabWebhookAdapter({identity, agentId, eventType, signingToken, previousSigningTokens?, clock?, toleranceSeconds?})` supplies authentication and mapping for `createAgentEventIngress`. Configure a GitLab project or group webhook with a signing token, a unique host-selected source identity, target agent and event type. GitLab's [signed webhook protocol](https://docs.gitlab.com/user/project/integrations/webhooks/#signing-tokens) signs the delivery ID, timestamp and exact raw body with HMAC-SHA256. Use a `whsec_` token containing a canonical base64-encoded 32-byte key. Up to two previous signing tokens can overlap during rotation; replace running instances to retire old keys. This adapter requires signed GitLab webhooks (GitLab 19.0 or newer), and does not fall back to the older plain-text `X-Gitlab-Token`.
 
 The adapter checks a single instance of each security header, a bounded list of `v1` signatures, and a symmetric timestamp window (300 seconds by default, maximum 3600); synchronize clocks. It uses the signed `webhook-id` for durable retry deduplication, and rejects a different body for an existing ID. It ignores unsigned event-type and instance headers; the ingress authorization callback must inspect signed payload fields such as `object_kind`, project, group, user and action to ensure the delivery is appropriate for the tenant and agent. Use separate secrets per endpoint, retain deduplication records for the expected retry and replay horizon, enforce HTTPS and rate limits, and protect retained payloads, which are stored unencrypted. Authentication does not itself authorize agent actions.
+
+**GitLab makes one attempt.** A delivery that gets no answer in time, or an error, is recorded but not repeated: somebody has to select *Resend Request* among the webhook's recent events (within two days), or call `POST /projects/:id/hooks/:hook_id/events/:hook_event_id/resend` (within seven). The resent request keeps its signed `webhook-id`, so an event that was stored is recognised. After four failures in a row GitLab stops calling the webhook, for a minute at first and up to a day, and after forty for good.
+
+When GitLab resends a request, it replaces every value that is only an email address with `[REDACTED]`. If the event was stored the first time, the changed body is refused with 409, and nothing is lost: the event has started its run. If it was not, the agent gets the redacted payload. GitLab signs with one token at a time, so give the receiver both (`previousSigningTokens`) before you change the webhook.
 
 The optional `mapAuthenticatedBody` callback receives the authenticated request as its third argument. Headers are not automatically authenticated: custom callbacks must use only values their authenticator verified. The GitLab adapter binds its verified ID and body to the same request before mapping, and does not share authenticated state across requests.
 
@@ -119,6 +123,8 @@ The adapter accepts Stripe snapshot events with `object: "event"`, a valid `evt_
 `createStandardWebhookAdapter({identity, agentId, secret, previousSecrets?, clock?, toleranceSeconds?})` verifies senders that implement the [Standard Webhooks](https://www.standardwebhooks.com/) symmetric signature scheme, used by Svix-based providers among others. Configure one trusted identity and agent per endpoint. Secrets use the `whsec_` prefix followed by canonical base64 for 24–64 key bytes; up to two distinct previous secrets can overlap during rotation. The adapter requires exactly one `webhook-id`, `webhook-timestamp` and `webhook-signature` header, computes HMAC-SHA256 over `id.timestamp.body` using the exact raw body, and accepts any matching space-separated `v1,<base64>` signature. Other signature versions, including asymmetric `v1a`, are ignored, so a header containing only them is rejected. Timestamps in the past or future outside the window (300 seconds by default, maximum 3600) are rejected. Tests check the specification's published reference vector.
 
 The signed `webhook-id` becomes the event ID, so retried deliveries with fresh signatures deduplicate, while a changed payload for the same ID conflicts. The event type comes from the signed body's `type` field and must be a safe identifier; a body without one is rejected. The ingress authorization callback must restrict event types and any signed account or environment fields to the configured tenant and agent. Authentication does not grant permission to execute capabilities. Provider-specific payload envelopes, asymmetric signatures and secret provisioning are not handled. The host must enforce HTTPS, network limits, retention and secure storage, and keep deduplication records for the provider's full retry horizon.
+
+Svix, the service behind many of these senders, repeats a failed delivery by itself, with the same `webhook-id` and a new timestamp and signature. After a key is rotated it signs with both the old and the new one for a day, so the receiver can change over at any time in between.
 
 ## Slack Events API
 
@@ -194,6 +200,21 @@ Run on 2026-11-08 against this repository:
 | request with a wrong signature, through the tunnel | 401 | refused |
 
 Two runs were created in all. The first attempt failed with 401 on every delivery, because the harness gave GitHub a hex secret and the adapter the decoded bytes; see the note under the GitHub adapter. GitHub's own redelivery API needs the `admin:repo_hook` token scope, which the run did not have, so the second test event stood in for a retry.
+
+### GitLab, Sentry and Svix servers
+
+`packages/agent/test/webhook-provider-servers.test.mjs` starts the provider's own server in a container (GitLab CE 19.7.0, Sentry 25.7.0, Svix 1.105.0), sets up the webhook through its API and has it deliver to the real adapter and event ingress. A listener in front of the ingress turns a delivery away with 503, or closes the connection after the event was stored, so that the server has to deliver again. `.github/workflows/webhook-servers.yml` repeats the test every week.
+
+| | GitLab | Sentry | Svix |
+| --- | --- | --- | --- |
+| Turned away with 503 | Accepted when resent on request | Accepted at the next attempt, if the integration is published; lost otherwise | Accepted at the next attempt |
+| Stored, answer lost | Duplicate when resent, one run | Duplicate at the next attempt, one run | Duplicate at the next attempt, one run |
+| Key replaced | Accepted by a receiver with both tokens | Accepted by a receiver with both secrets | Accepted with the old key, the new one or both |
+| Signed with a key that the receiver does not have | 401 | 401 | 401 at all three attempts |
+
+These are the providers' released servers, not their hosted services. Sentry ran with a database and Redis only: errors were handed to it at the point where Relay and Kafka would have done so, its searches found nothing, and a setting of its task queue shortened the pause before a retry from five minutes to three seconds. It delivered eleven kinds of event: an issue created, assigned, resolved, unresolved and archived, an error, an issue alert, a comment created, changed and deleted, and an installation removed. Metric alerts, activity alerts, Seer and mobile builds were not delivered. A unit test pins the shape of every resource as Sentry's source builds it (25.7.0, and the source of 24 December 2026).
+
+The first issue alert was refused: the adapter wanted exactly one key in `data`, and Sentry sends two or more for alerts, comments and most changes of an issue (FIX-064).
 
 ## Vendor-published signature examples
 
