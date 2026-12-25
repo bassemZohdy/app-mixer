@@ -31,7 +31,7 @@ const excluded = async folder => /excludeItem|MobileBackup/i.test((await run('xa
 
 const scenario = async (check, name, platform) => {
   const fixture = await startStorageLossServer({ dist: fileURLToPath(new URL('../dist/', import.meta.url)) }),
-    launch = url => simulator.command('launch', '--terminate-running-process', host, '-url', url),
+    launch = url => simulator.command(['launch', '--terminate-running-process'], host, '-url', url),
     common = {
       fixture,
       name,

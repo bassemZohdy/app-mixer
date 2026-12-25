@@ -16,8 +16,8 @@ export async function bootSimulator() {
     device = process.env.SIMULATOR_NAME ? candidates.find(item => item.name === process.env.SIMULATOR_NAME) : candidates[0];
   if (!device) throw Error('No available iPhone simulator');
   console.log('simulator', device.name, device.runtime, device.udid);
-  /** Runs a command of simctl on this device. */
-  const command = (name, ...args) => simctl(name, device.udid, ...args);
+  /** Runs a command of simctl on this device. Options of the command itself belong before the device, as in `['launch', '--terminate-running-process']`. */
+  const command = (name, ...args) => simctl(...[name].flat(), device.udid, ...args);
   const boot = async () => {
     const started = Date.now();
     await command('boot').catch(error => {

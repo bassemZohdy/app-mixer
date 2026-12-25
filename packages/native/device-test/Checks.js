@@ -99,35 +99,10 @@ const subscribeForm = surface(
   { number: '', code: '', uploaded: 0.25 }
 );
 
-/** Temporary: fields that show how often very fast typing arrives out of order on iOS. */
-function Fields() {
-  const [value, setValue] = useState('');
-  return (
-    <View>
-      <TextInput accessibilityLabel="Plain" style={{ width: 160 }} />
-      <TextInput accessibilityLabel="Controlled" style={{ width: 160 }} value={value} onChangeText={setValue} />
-      <Renderer subscribe={subscribeForm} onAction={() => {}} />
-    </View>
-  );
-}
-function Typing() {
-  const [round, setRound] = useState(0);
-  return (
-    <View>
-      <Pressable accessibilityRole="button" style={{ padding: 8 }} onPress={() => setRound(round + 1)}>
-        <Text>New fields</Text>
-      </Pressable>
-      <Fields key={round} />
-    </View>
-  );
-}
-
 export default function Checks() {
   const [error, setError] = useState('');
   const [sent, setSent] = useState('');
-  const [typing, setTyping] = useState(false);
   const onError = problem => setError(`FAIL renderer: ${problem?.message ?? problem}`);
-  if (typing) return <Typing />;
   return (
     <View>
       <LayoutParity onError={onError} />
@@ -136,11 +111,6 @@ export default function Checks() {
       </View>
       <Text allowFontScaling={false}>{sent}</Text>
       <Text allowFontScaling={false}>{error}</Text>
-      {Platform.OS === 'ios' && (
-        <Pressable accessibilityRole="button" style={{ padding: 8 }} onPress={() => setTyping(true)}>
-          <Text>Measure typing</Text>
-        </Pressable>
-      )}
     </View>
   );
 }

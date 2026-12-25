@@ -22,9 +22,10 @@ async function eviction(fixture) {
     browser = await prepareBrowser(name, process.env.ANDROID_BROWSER_APK),
     platform = { fixture, name: 'Chromium on Android', open: browser.open, close: browser.close, diagnostics },
     filler = '/data/local/tmp/storage-loss-filler';
+  // What an app may still use, which is what Chromium looks at. `df` would add the space that is reserved for the system, because the check is root here.
   const disk = async () => {
-    const [, total, , free] = (await adb('shell', 'df', '-k', '/data')).trim().split('\n').at(-1).trim().split(/\s+/);
-    return { total: Number(total) * 1024, free: Number(free) * 1024 };
+    const [size, total, free] = (await adb('shell', 'stat', '-f', '-c', "'%S %b %a'", '/data')).trim().split(' ').map(Number);
+    return { total: total * size, free: free * size };
   };
   const stored = async () => (await adb('shell', 'ls', `/data/data/${name}/app_chrome/Default/IndexedDB`)).split(/\s+/).filter(Boolean);
   // Chromium wants to keep a tenth of the disk free, but at most 2 GB. Five minutes after a page has first used storage, and then every half an hour, it
@@ -41,7 +42,7 @@ async function eviction(fixture) {
       const { total, free } = await disk(),
         kept = Math.min(2048 * MB, total / 10) - 90 * MB;
       await adb('shell', 'fallocate', '-l', String(Math.floor(free - kept)), filler);
-      console.log(`disk of ${Math.round(total / MB)} MB, filled from ${Math.round(free / MB)} to ${Math.round((await disk()).free / MB)} MB free`);
+      console.log(`disk of ${Math.round(total / MB)} MB, filled from ${Math.round(free / MB)} to ${Math.round((await disk()).free / MB)} MB free for apps`);
     };
     await fill();
     const started = Date.now();
