@@ -544,8 +544,8 @@ async function partitioned(prefix, body) {
     effects = new Map(),
     nodes = new Map(),
     address = new URL(url),
-    relay = await partitionRelay(Number(address.port || 5432));
-  address.port = String(relay.port);
+    relay = await partitionRelay({ host: address.hostname.replace(/^\[|\]$/g, ''), port: Number(address.port || 5432) });
+  address.host = `127.0.0.1:${relay.port}`;
   // The external system applies every request, without deduplication.
   const server = createServer(async (request, response) => {
     const key = decodeURIComponent(request.url.slice('/effects/'.length)),

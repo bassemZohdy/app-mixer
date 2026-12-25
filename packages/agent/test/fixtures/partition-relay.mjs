@@ -1,15 +1,15 @@
-// A TCP relay to a local port that can fail the way a network partition does: connections stay open and nothing passes in either direction.
+// A local TCP relay to a server that can fail the way a network partition does: connections stay open and nothing passes in either direction.
 // When it heals, what was sent in the meantime arrives, as TCP retransmission would deliver it, or the old connections stay silent for
 // good, as with a firewall that has forgotten them; new connections work in both cases.
 import { createServer, connect } from 'node:net';
 import { once } from 'node:events';
 
-export async function partitionRelay(port) {
+export async function partitionRelay({ host, port }) {
   const connections = new Set();
   let down = false,
     cut;
   const server = createServer({ allowHalfOpen: true }, client => {
-    const upstream = connect({ port, host: '127.0.0.1', allowHalfOpen: true }),
+    const upstream = connect({ host, port, allowHalfOpen: true }),
       connection = { sockets: [client, upstream], waiting: [], lost: false },
       seen = {};
     connections.add(connection);
