@@ -6,8 +6,11 @@ import { promisify } from 'node:util';
 export const run = promisify(execFile);
 const simctl = async (...args) => (await run('xcrun', ['simctl', ...args], { timeout: 300000, maxBuffer: 16 * 1024 * 1024 })).stdout;
 
-/** Picks and boots a simulator, and returns how to use it. */
-export async function bootSimulator() {
+/**
+ * Picks and boots a simulator, and returns how to use it. A simulator goes on starting for a while after it says that it has booted, and one that must open a
+ * page in that time often gets stuck until its next boot. So each boot is followed by `settleMs` without any command.
+ */
+export async function bootSimulator({ settleMs = 60000 } = {}) {
   const devices = JSON.parse(await simctl('list', 'devices', 'available', '-j')).devices,
     candidates = Object.entries(devices)
       .filter(([runtime]) => /iOS/.test(runtime))
@@ -25,6 +28,7 @@ export async function bootSimulator() {
     });
     await command('bootstatus', '-b');
     console.log(`simulator booted in ${Math.round((Date.now() - started) / 1000)} s`);
+    await new Promise(resolve => setTimeout(resolve, settleMs));
   };
   const shutdown = () => command('shutdown').catch(() => {});
   await boot();
