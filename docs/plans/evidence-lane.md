@@ -2,6 +2,8 @@
 
 Detail moved out of `TODO.md` so each task stays within the 4-line schema. Each section holds what a task's old `In repo:`, `Checked with evidence:` and `Blocked on:` lines said. The boxes themselves live in `docs/acceptance-checklists.md`.
 
+Decided by the owner on 2026-12-26: Google Cloud, for testing only for now ([staging-google-cloud.md](../staging-google-cloud.md)). What runs there is staging evidence and ticks no box that says production. There is no test account for the webhook providers of TASK-031 for now.
+
 ## TASK-025
 
 - Checked with evidence: the full SDK integration with a third-party package built outside the repository (third-party-extension.test.mjs, ported from the hardening branch on 2026-11-26; 1 of 2 boxes)

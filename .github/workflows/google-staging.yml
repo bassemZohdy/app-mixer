@@ -1,0 +1,66 @@
+name: Google Cloud staging
+# Creates, lists or deletes the staging environment (docs/staging-google-cloud.md). That job starts only by hand, and only after the owner has
+# approved it in the `staging` environment of this repository. No key is stored: Google accepts the short-lived token GitHub gives to that job.
+# On pull requests, on main and weekly, only the commands are checked, without signing in.
+on:
+  pull_request:
+    paths:
+      - 'deploy/google-cloud/**'
+      - '.github/workflows/google-staging.yml'
+  workflow_dispatch:
+    inputs:
+      command:
+        description: up creates what costs money, down deletes it, status lists it
+        type: choice
+        options: [status, up, down]
+        default: status
+  push:
+    branches: [main]
+  schedule:
+    - cron: '53 4 * * 1'
+permissions:
+  contents: read
+jobs:
+  commands:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - name: gcloud accepts every command of the script
+        run: node deploy/google-cloud/staging.mjs verify
+  staging:
+    if: github.event_name == 'workflow_dispatch'
+    needs: commands
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: staging
+    concurrency:
+      group: google-staging
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      GOOGLE_PROJECT: ${{ vars.GOOGLE_PROJECT }}
+      GOOGLE_PROJECT_NUMBER: ${{ vars.GOOGLE_PROJECT_NUMBER }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - name: Sign in with the token of this job
+        run: node deploy/google-cloud/staging.mjs login
+      - name: Run the command
+        env:
+          COMMAND: ${{ inputs.command }}
+        run: node deploy/google-cloud/staging.mjs "$COMMAND"
+      - name: What costs money now
+        if: always()
+        run: node deploy/google-cloud/staging.mjs status
