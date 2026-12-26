@@ -9,7 +9,7 @@ import { waitFor } from '../../../core/test/fixtures/postgres-cluster.mjs';
 
 const run = promisify(execFile);
 const docker = (...args) => run('docker', args, { maxBuffer: 10 ** 7 }).then(result => result.stdout.trim());
-const postgres = 'pgvector/pgvector:0.8.7-pg16';
+const postgres = 'pgvector/pgvector:1.0.0-pg16';
 const settings = values => Object.entries(values).flatMap(([name, value]) => ['-e', `${name}=${value}`]);
 
 /** Download an image unless it is here already. A download of some GB is broken off now and then, so it gets three attempts. */

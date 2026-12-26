@@ -85,6 +85,6 @@ Detail moved out of `TODO.md` so each task stays within the 4-line schema. Each 
 
 ## TASK-041
 
-- Checked with evidence: real provider contracts under crash (staged-s3-provider.test.mjs and action-s3-provider-crash.test.mjs against SeaweedFS, ported from the hardening branch on 2026-11-26; 1 of 3 boxes); weekly: PostgreSQL 14 to 17 with pgvector, Linux arm64
+- Checked with evidence: real provider contracts under crash (staged-s3-provider.test.mjs and action-s3-provider-crash.test.mjs against SeaweedFS, ported from the hardening branch on 2026-11-26; 1 of 3 boxes); weekly: PostgreSQL 14 to 18 with pgvector, Linux arm64
 - Done outside production: a node cut off from the database, or from the whole network, in kind (`node-failure.sh`, 2026-12-24); runs across a database cluster that fails over by itself (`postgres-failover.yml`, 2026-12-25)
 - Blocked on: production; managed stores, a node taken down in production, and an arm64 node pool

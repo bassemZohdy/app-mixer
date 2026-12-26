@@ -22,7 +22,7 @@ Tests that need an external service are skipped unless their variable is set. CI
 
 | Variable | Needs | Command CI runs (see `.github/workflows/ci.yml`) |
 | --- | --- | --- |
-| `APP_MIXER_TEST_POSTGRES_URL=postgresql://user:password@host:5432/db` | PostgreSQL 16 with `pgvector` (CI uses `pgvector/pgvector:0.8.7-pg16`) | The PostgreSQL steps of `.github/workflows/ci.yml` run the `postgres-*` test files |
+| `APP_MIXER_TEST_POSTGRES_URL=postgresql://user:password@host:5432/db` | PostgreSQL 16 with `pgvector` (CI uses `pgvector/pgvector:1.0.0-pg16`) | The PostgreSQL steps of `.github/workflows/ci.yml` run the `postgres-*` test files |
 | `APP_MIXER_TEST_BROWSER=1` | Chrome or Edge (headless, DevTools protocol) | The browser steps of `.github/workflows/ci.yml` |
 | `APP_MIXER_TEST_HYDRA=docker` | Docker (pulls the Ory Hydra image) | `node --test packages/core/test/hydra-identity.test.mjs` |
 | `APP_MIXER_TEST_PROMETHEUS=docker` | Docker (Prometheus) | `node --test packages/cli/test/alert-rules.test.mjs` |
