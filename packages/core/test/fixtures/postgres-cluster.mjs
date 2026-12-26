@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const run = promisify(execFile),
   kind = process.env.APP_MIXER_TEST_POSTGRES_FAILOVER,
-  image = 'pgvector/pgvector:0.8.7-pg16',
+  image = 'pgvector/pgvector:1.0.0-pg16',
   // Only the tests that cause a failover pull these two, so CI does not keep them with the other images (.github/scripts/docker-images.mjs).
   etcdImage = 'gcr.io/etcd-development/etcd:v3.6.9@sha256:38e46ab26aa2a82251d3f24cbbdaefe2e68a66346404ee4b7afe7e90db26805d',
   haproxyImage = 'docker.io/library/haproxy:3.0.33-alpine@sha256:eec148bb95375dd4cc6392b0a6fa29923cbe176a617edbeda95aa65cf4886042',

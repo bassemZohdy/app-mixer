@@ -23,7 +23,7 @@ import { PostgresAgentDelegationsFoundation } from '../../agent/dist/postgres/po
 
 const run = promisify(execFile),
   enabled = process.env.APP_MIXER_TEST_POSTGRES_RESTORE === 'docker',
-  image = 'pgvector/pgvector:0.8.7-pg16',
+  image = 'pgvector/pgvector:1.0.0-pg16',
   password = 'restore-test-only';
 const docker = (...args) => run('docker', args, { maxBuffer: 10 ** 7 }).then(result => result.stdout.trim());
 const issuer = 'https://identity.example.test/',

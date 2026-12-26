@@ -8,7 +8,7 @@ const simctl = async (...args) => (await run('xcrun', ['simctl', ...args], { tim
 
 /**
  * Picks and boots a simulator, and returns how to use it. After some boots a simulator opens no page until it is booted again. When it was asked for a page at
- * once after that, most restarts did not help either (43 of 58), and with a pause of `settleMs` all did (5 of 5). The pause does not prevent the first case.
+ * once after that, most restarts did not help either (43 of 58), and with a pause of `settleMs` most did (6 of 7). The pause does not prevent the first case.
  */
 export async function bootSimulator({ settleMs = 60000 } = {}) {
   const devices = JSON.parse(await simctl('list', 'devices', 'available', '-j')).devices,
