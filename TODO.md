@@ -83,3 +83,7 @@
   - Done when: every Still-to-prove box of P3-08 in docs/acceptance-checklists.md is checked with attached evidence; `node --test packages/cli/test/process-files.test.mjs`
   - Links: Ref: docs/plans/evidence-lane.md#task-041 · Lane: evidence
   - State: next: the production stores
+- [ ] **TASK-053** · P2 · mid · Run the evidence that needs no production in the Google Cloud staging environment
+  - Done when: staging has been created once, the results are recorded in docs/plans/evidence-lane.md, and `down` has deleted it; `node --test packages/cli/test/google-staging.test.mjs`
+  - Links: Ref: docs/staging-google-cloud.md · Lane: evidence
+  - State: next: the owner sets up the project and the GitHub environment (steps in HANDOFF.md); optional, on hold since 2026-12-26

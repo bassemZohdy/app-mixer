@@ -43,6 +43,7 @@ Every guide, specification and decision record is listed in the [documentation i
 - [Published-definition cache](docs/published-cache.md)
 - [Local Docker Compose](docs/local-compose.md)
 - [TODO](TODO.md)
+- [Handoff: what waits on the owner](HANDOFF.md)
 - [CHANGELOG](CHANGELOG.md)
 
 ## Repository
